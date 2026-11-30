@@ -12,6 +12,8 @@ import type {
   FaixaCep,
   Marmita,
   MensagemChat,
+  MercadoPagoCheckoutResponse,
+  MercadoPagoStatusResponse,
   NivelAtividade,
   ObjetivoNutricional,
   PacienteResumo,
@@ -314,6 +316,10 @@ async function mapPedidoRow(row: any): Promise<Pedido> {
       quantidade: Number(pi.quantidade),
       precoUnitario: Number(pi.preco_unitario),
     })),
+    mpInitPoint: row.mp_init_point || undefined,
+    pixQrCode: row.pix_qr_code || undefined,
+    pixQrCodeBase64: row.pix_qr_code_base64 || undefined,
+    mpStatus: row.mp_status || undefined,
   };
 }
 
@@ -563,7 +569,7 @@ export const api = {
       });
     }
 
-    await api.gerarCardapioIa();
+    // NÃO gera cardápio ainda — o cardápio semanal só é liberado após assinatura ativa (RN03)!
     return api.getPerfil();
   },
 
@@ -668,9 +674,24 @@ export const api = {
     return (data || []).map(mapPlano);
   },
 
-  // === CARDÁPIO SEMANAL (RN02 + RN06 + RF10) ===
-  async getCardapioAtual(): Promise<CardapioPlanejado> {
+  // === CARDÁPIO SEMANAL (RN02 + RN03 + RN06 + RF10) ===
+  async possuiAssinaturaAtiva(): Promise<boolean> {
     const authUser = await requireAuthUser();
+    const { data } = await supabase
+      .from('assinatura')
+      .select('id_assinatura')
+      .eq('id_cliente', authUser.id)
+      .eq('status', 'ATIVA')
+      .limit(1);
+    return Boolean(data && data.length > 0);
+  },
+
+  async getCardapioAtual(): Promise<CardapioPlanejado | null> {
+    const authUser = await requireAuthUser();
+    // RN03: Sem assinatura ATIVA, não existe cardápio pago liberado
+    const ativa = await api.possuiAssinaturaAtiva();
+    if (!ativa) return null;
+
     const { data: existing } = await supabase
       .from('cardapio_planejado')
       .select('*')
@@ -687,6 +708,14 @@ export const api = {
 
   async gerarCardapioIa(): Promise<CardapioPlanejado> {
     const authUser = await requireAuthUser();
+    const ativa = await api.possuiAssinaturaAtiva();
+    if (!ativa) {
+      throw new ApiError(
+        'Assine um plano semanal ou mensal para liberar a geração do seu cardápio personalizado (RN03).',
+        402,
+        'RN03_SUBSCRIPTION_REQUIRED'
+      );
+    }
     const perfil = await api.getPerfil();
     const seguras = await api.listarMarmitas({ filtrarAlergenos: true });
     if (seguras.length === 0) {
@@ -1068,6 +1097,74 @@ export const api = {
       formaPagamento: data.forma_pagamento || undefined,
       pausadaAte: data.pausada_ate || undefined,
     };
+  },
+
+  // === MERCADO PAGO CHECKOUT (Serverless API /api/mercadopago-checkout) ===
+  async iniciarCheckoutMercadoPago(payload: Record<string, unknown>): Promise<MercadoPagoCheckoutResponse> {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) throw new ApiError('Sessão expirada. Faça login novamente.', 401);
+
+    const resp = await fetch('/api/mercadopago-checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        action: 'create',
+        origin: window.location.origin,
+        ...payload,
+      }),
+    });
+
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      throw new ApiError(data?.error || 'Erro ao iniciar pagamento no Mercado Pago.', resp.status);
+    }
+    return data as MercadoPagoCheckoutResponse;
+  },
+
+  async verificarPagamentoMercadoPago(pedidoId: number): Promise<MercadoPagoStatusResponse> {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) throw new ApiError('Sessão expirada.', 401);
+
+    const resp = await fetch('/api/mercadopago-checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action: 'check_status', pedidoId }),
+    });
+
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      throw new ApiError(data?.error || 'Erro ao consultar status no Mercado Pago.', resp.status);
+    }
+    return data as MercadoPagoStatusResponse;
+  },
+
+  async simularAprovacaoSandbox(pedidoId: number): Promise<MercadoPagoStatusResponse> {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) throw new ApiError('Sessão expirada.', 401);
+
+    const resp = await fetch('/api/mercadopago-checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action: 'simulate_approval', pedidoId }),
+    });
+
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      throw new ApiError(data?.error || 'Erro ao simular aprovação.', resp.status);
+    }
+    return data as MercadoPagoStatusResponse;
   },
 
   async checkout(payload: Record<string, unknown>): Promise<Pedido> {

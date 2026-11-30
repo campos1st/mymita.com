@@ -17,10 +17,11 @@ import { NutricionistaPage } from './pages/NutricionistaPage';
 import { AdminPage } from './pages/AdminPage';
 import type { Role } from './types';
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode; roles?: Role[] }> = ({
-  children,
-  roles,
-}) => {
+const ProtectedRoute: React.FC<{
+  children: React.ReactNode;
+  roles?: Role[];
+  requireOnboarding?: boolean;
+}> = ({ children, roles, requireOnboarding = false }) => {
   const { user, loading } = useAuth();
   if (loading) {
     return (
@@ -31,6 +32,9 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode; roles?: Role[] }> = 
   }
   if (!user) return <Navigate to="/login" replace />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
+  if (requireOnboarding && user.role === 'CLIENTE' && !user.onboardingConcluido) {
+    return <Navigate to="/onboarding" replace />;
+  }
   return <>{children}</>;
 };
 
@@ -58,7 +62,7 @@ export function App() {
                 <Route
                   path="/plano"
                   element={
-                    <ProtectedRoute roles={['CLIENTE']}>
+                    <ProtectedRoute roles={['CLIENTE']} requireOnboarding>
                       <PlanoPage />
                     </ProtectedRoute>
                   }
@@ -66,7 +70,7 @@ export function App() {
                 <Route
                   path="/chat"
                   element={
-                    <ProtectedRoute roles={['CLIENTE']}>
+                    <ProtectedRoute roles={['CLIENTE']} requireOnboarding>
                       <ChatPage />
                     </ProtectedRoute>
                   }

@@ -3,33 +3,35 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
+  Copy,
   CreditCard,
+  ExternalLink,
   Lock,
   MapPin,
   Minus,
   Plus,
   QrCode,
+  RefreshCw,
   ShoppingCart,
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../services/api';
 import { useCart } from '../contexts/CartContext';
-import type { CepCobertura, Endereco } from '../types';
+import type { CepCobertura, Endereco, MercadoPagoCheckoutResponse } from '../types';
 
 export const CarrinhoPage: React.FC = () => {
   const { items, selectedPlan, totalItems, subtotal, updateQty, removeMarmita, selectPlan, clearCart } = useCart();
   const navigate = useNavigate();
 
-  const [step, setStep] = useState<'CARRINHO' | 'CHECKOUT' | 'SUCESSO'>('CARRINHO');
+  const [step, setStep] = useState<'CARRINHO' | 'CHECKOUT' | 'PAGAMENTO_MP' | 'SUCESSO'>('CARRINHO');
   const [enderecos, setEnderecos] = useState<Endereco[]>([]);
   const [enderecoId, setEnderecoId] = useState<number | ''>('');
   const [cepCheck, setCepCheck] = useState('');
   const [cobertura, setCobertura] = useState<CepCobertura | null>(null);
   const [showNovoEndereco, setShowNovoEndereco] = useState(false);
 
-  // Novo endereço
   const [novoEnd, setNovoEnd] = useState({
-    apelido: 'Trabalho',
+    apelido: 'Casa',
     cep: '',
     logradouro: '',
     numero: '',
@@ -39,15 +41,16 @@ export const CarrinhoPage: React.FC = () => {
     uf: 'DF',
   });
 
-  // Agendamento & Pagamento
   const minDate = new Date(Date.now() + 2 * 86400000).toISOString().split('T')[0];
   const [dataEntrega, setDataEntrega] = useState(minDate);
   const [janelaHorario, setJanelaHorario] = useState('18:00 - 20:00');
-  const [formaPagamento, setFormaPagamento] = useState<'CARTAO_CREDITO' | 'PIX' | 'VALE_REFEICAO'>('CARTAO_CREDITO');
+  const [formaPagamento, setFormaPagamento] = useState<'PIX' | 'CARTAO_CREDITO'>('PIX');
   const [observacoes, setObservacoes] = useState('');
   const [loading, setLoading] = useState(false);
+  const [checkingMp, setCheckingMp] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pedidoCriadoId, setPedidoCriadoId] = useState<number | null>(null);
+  const [mpSession, setMpSession] = useState<MercadoPagoCheckoutResponse | null>(null);
 
   useEffect(() => {
     api
@@ -58,10 +61,27 @@ export const CarrinhoPage: React.FC = () => {
           setEnderecoId(list[0].id);
           setCepCheck(list[0].cep);
           api.validarCep(list[0].cep).then(setCobertura).catch(() => {});
+        } else {
+          setShowNovoEndereco(true);
         }
       })
       .catch(() => {});
   }, []);
+
+  // Auto-polling de status PIX a cada 6s enquanto está aguardando pagamento no Mercado Pago
+  useEffect(() => {
+    if (step !== 'PAGAMENTO_MP' || !mpSession || mpSession.needsSecret) return;
+    const interval = setInterval(async () => {
+      try {
+        const st = await api.verificarPagamentoMercadoPago(mpSession.pedidoId);
+        if (st.approved) {
+          clearCart();
+          setStep('SUCESSO');
+        }
+      } catch {}
+    }, 6000);
+    return () => clearInterval(interval);
+  }, [step, mpSession, clearCart]);
 
   const handleValidarCep = async () => {
     setError(null);
@@ -88,16 +108,16 @@ export const CarrinhoPage: React.FC = () => {
   const freteEstimado = selectedPlan ? 0 : Number(cobertura?.taxaEntrega ?? 0);
   const total = subtotal + freteEstimado;
 
-  const handleConfirmarPedido = async (e: React.FormEvent) => {
+  const handleIniciarPagamentoMp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!enderecoId) {
-      setError('Selecione ou cadastre um endereço de entrega atendido.');
+      setError('Cadastre e selecione um endereço de entrega atendido (RN05) antes de pagar.');
       return;
     }
     setLoading(true);
     try {
-      const pedido = await api.checkout({
+      const resp = await api.iniciarCheckoutMercadoPago({
         planoId: selectedPlan?.id ?? null,
         enderecoId: Number(enderecoId),
         dataEntrega,
@@ -106,33 +126,78 @@ export const CarrinhoPage: React.FC = () => {
         observacoes,
         itens: items.map((i) => ({ marmitaId: i.marmita.id, quantidade: i.quantidade })),
       });
-      setPedidoCriadoId(pedido.id);
-      clearCart();
-      setStep('SUCESSO');
+      setMpSession(resp);
+      setStep('PAGAMENTO_MP');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Erro ao processar checkout.');
+      setError(err instanceof ApiError ? err.message : 'Erro ao iniciar pagamento no Mercado Pago.');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleVerificarAgora = async () => {
+    if (!mpSession) return;
+    setError(null);
+    setCheckingMp(true);
+    try {
+      const st = await api.verificarPagamentoMercadoPago(mpSession.pedidoId);
+      if (st.approved) {
+        clearCart();
+        setStep('SUCESSO');
+      } else {
+        setError(`Status atual no Mercado Pago: ${st.mpStatus}. Assim que o pagamento for compensado, clique novamente.`);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível consultar o status agora.');
+    } finally {
+      setCheckingMp(false);
+    }
+  };
+
+  const handleSimularAprovacaoTeste = async () => {
+    if (!mpSession) return;
+    setError(null);
+    setCheckingMp(true);
+    try {
+      const st = await api.simularAprovacaoSandbox(mpSession.pedidoId);
+      if (st.approved) {
+        clearCart();
+        setStep('SUCESSO');
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Erro ao simular aprovação.');
+    } finally {
+      setCheckingMp(false);
+    }
+  };
+
+  const handleCopiarPix = () => {
+    if (!mpSession?.pixQrCode) return;
+    navigator.clipboard?.writeText(mpSession.pixQrCode);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  // === TELA DE SUCESSO (ASSINATURA ATIVA + CARDÁPIO LIBERADO) ===
   if (step === 'SUCESSO') {
     return (
       <div className="max-w-lg mx-auto py-10">
-        <div className="mymita-card p-8 text-center space-y-4">
+        <div className="mymita-card p-8 text-center space-y-5">
           <div className="w-16 h-16 rounded-full bg-[#E8F5E9] dark:bg-[#143628] text-[#2E7D32] dark:text-emerald-400 flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-9 h-9" />
           </div>
-          <h1 className="text-2xl font-extrabold">Pedido #{pedidoCriadoId} confirmado!</h1>
+          <h1 className="text-2xl font-extrabold">
+            Pagamento confirmado! Pedido #{mpSession?.pedidoId}
+          </h1>
           <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
-            Pagamento validado com segurança (PCI-DSS / Sandbox) e pedido liberado para a fila de produção da cozinha (RN03).
+            Sua assinatura está <strong>ATIVA</strong>, seu pedido foi liberado para a cozinha (RN03) e a <strong>Mila</strong> já preparou seu cardápio semanal personalizado!
           </p>
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <button type="button" onClick={() => navigate('/mais')} className="mymita-btn-primary flex-1">
-              Acompanhar entrega
+            <button type="button" onClick={() => navigate('/plano')} className="mymita-btn-green flex-1">
+              Ver Meu Plano Alimentar
             </button>
-            <button type="button" onClick={() => navigate('/')} className="mymita-btn-secondary flex-1">
-              Voltar ao início
+            <button type="button" onClick={() => navigate('/mais')} className="mymita-btn-secondary flex-1">
+              Acompanhar entrega
             </button>
           </div>
         </div>
@@ -140,18 +205,137 @@ export const CarrinhoPage: React.FC = () => {
     );
   }
 
+  // === TELA DE PAGAMENTO MERCADO PAGO (PIX QR CODE ou CHECKOUT PRO) ===
+  if (step === 'PAGAMENTO_MP' && mpSession) {
+    return (
+      <div className="max-w-xl mx-auto space-y-5">
+        <div className="mymita-card p-6 sm:p-8 space-y-5 text-center">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#009EE3]/15 text-[#009EE3]">
+            Mercado Pago • Pedido #{mpSession.pedidoId}
+          </span>
+          <h1 className="text-2xl font-extrabold">
+            {mpSession.formaPagamento === 'PIX' ? 'Pague com PIX para ativar' : 'Concluir no Mercado Pago'}
+          </h1>
+          <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
+            Valor total: <strong className="text-[#202124] dark:text-white">R$ {Number(mpSession.valorTotal).toFixed(2).replace('.', ',')}</strong> • Status: <strong className="text-amber-600 dark:text-amber-400">Aguardando pagamento (RN03)</strong>
+          </p>
+
+          {error && (
+            <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs text-left flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* PIX REAL DO MERCADO PAGO */}
+          {mpSession.pixQrCodeBase64 && (
+            <div className="space-y-4">
+              <div className="bg-white p-4 rounded-2xl inline-block border border-[#E8ECEF] shadow-sm">
+                <img
+                  src={`data:image/png;base64,${mpSession.pixQrCodeBase64}`}
+                  alt="QR Code PIX oficial do Mercado Pago"
+                  className="w-56 h-56 mx-auto"
+                />
+              </div>
+              {mpSession.pixQrCode && (
+                <div className="space-y-2 text-left">
+                  <label htmlFor="pix-copia" className="block text-xs font-bold text-[#5F6368] dark:text-[#94A3B8]">
+                    PIX Copia e Cola
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="pix-copia"
+                      type="text"
+                      readOnly
+                      value={mpSession.pixQrCode}
+                      className="mymita-input text-xs font-mono flex-1"
+                    />
+                    <button type="button" onClick={handleCopiarPix} className="mymita-btn-secondary text-xs">
+                      <Copy className="w-4 h-4" /> {copied ? 'Copiado!' : 'Copiar'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleVerificarAgora}
+                disabled={checkingMp}
+                className="mymita-btn-green w-full"
+              >
+                <RefreshCw className={`w-4 h-4 ${checkingMp ? 'animate-spin' : ''}`} />
+                {checkingMp ? 'Verificando no Mercado Pago...' : 'Já paguei — Verificar agora'}
+              </button>
+            </div>
+          )}
+
+          {/* CHECKOUT PRO (CARTÃO / SALDO MP) */}
+          {mpSession.initPoint && !mpSession.pixQrCodeBase64 && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
+                Você será levado ao ambiente seguro PCI-DSS do <strong>Mercado Pago</strong> para concluir com Cartão de Crédito, Débito ou PIX.
+              </p>
+              <a
+                href={mpSession.initPoint}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mymita-btn-primary w-full !bg-[#009EE3] hover:!bg-[#0082BC]"
+              >
+                <ExternalLink className="w-4 h-4" /> Abrir pagamento no Mercado Pago
+              </a>
+              <button
+                type="button"
+                onClick={handleVerificarAgora}
+                disabled={checkingMp}
+                className="mymita-btn-secondary w-full"
+              >
+                <RefreshCw className={`w-4 h-4 ${checkingMp ? 'animate-spin' : ''}`} />
+                {checkingMp ? 'Consultando Mercado Pago...' : 'Já concluí o pagamento — Verificar'}
+              </button>
+            </div>
+          )}
+
+          {/* AVISO CASO O TOKEN AINDA NÃO TENHA SIDO CADASTRADO NA VERCEL */}
+          {(mpSession.needsSecret || mpSession.mode === 'TEST') && (
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-left space-y-3">
+              <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                <strong>{mpSession.needsSecret ? 'Configuração pendente:' : 'Modo Teste (TEST-):'}</strong>{' '}
+                {mpSession.message || 'Você está usando uma credencial de teste do Mercado Pago.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleSimularAprovacaoTeste}
+                disabled={checkingMp}
+                className="mymita-btn-green w-full text-xs"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Simular pagamento aprovado (Modo Teste)
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => navigate('/mais')}
+            className="text-xs font-semibold text-[#5F6368] dark:text-[#94A3B8] hover:underline"
+          >
+            Ver pedido em Meus Pedidos
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      {/* Cabeçalho fiel à Tela 4 (p. 28) */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold">
-            {step === 'CARRINHO' ? 'Meu Carrinho' : 'Finalizar Compra'}
+            {step === 'CARRINHO' ? 'Meu Carrinho' : 'Checkout Mercado Pago'}
           </h1>
           <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
             {step === 'CARRINHO'
-              ? 'Revise seus itens ou plano antes do agendamento.'
-              : 'Etapa única de endereço, janela de entrega e pagamento seguro.'}
+              ? 'Revise seu plano ou marmitas antes de agendar a entrega.'
+              : 'Endereço (RN05), agendamento e pagamento seguro via Mercado Pago.'}
           </p>
         </div>
         <span className="text-sm font-semibold text-[#5F6368] dark:text-[#94A3B8]">
@@ -177,14 +361,13 @@ export const CarrinhoPage: React.FC = () => {
             <Link to="/catalogo" className="mymita-btn-primary">
               Ver Catálogo & Planos
             </Link>
-            <Link to="/plano" className="mymita-btn-secondary">
-              Ver Meu Plano
+            <Link to="/" className="mymita-btn-secondary">
+              Ver Planos Recomendados
             </Link>
           </div>
         </div>
       ) : step === 'CARRINHO' ? (
         <>
-          {/* Plano Selecionado (se houver) */}
           {selectedPlan && (
             <div className="mymita-card p-4 border-l-4 border-l-[#2E7D32] flex items-center justify-between gap-4">
               <div>
@@ -207,16 +390,11 @@ export const CarrinhoPage: React.FC = () => {
             </div>
           )}
 
-          {/* Lista de Itens do Carrinho (fiel ao protótipo p. 28) */}
           <div className="space-y-3">
             {items.map(({ marmita, quantidade }) => (
               <article key={marmita.id} className="mymita-card p-3.5 sm:p-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <img
-                    src={marmita.imagemUrl}
-                    alt={marmita.altText}
-                    className="w-16 h-16 rounded-full object-cover shrink-0 shadow-sm"
-                  />
+                  <img src={marmita.imagemUrl} alt={marmita.altText} className="w-16 h-16 rounded-full object-cover shrink-0 shadow-sm" />
                   <div className="min-w-0">
                     <h2 className="font-bold text-sm sm:text-base truncate">{marmita.nome}</h2>
                     <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
@@ -230,31 +408,15 @@ export const CarrinhoPage: React.FC = () => {
 
                 <div className="flex items-center gap-2 shrink-0">
                   <div className="inline-flex items-center gap-2 px-2 py-1 rounded-full bg-[#F5F5F5] dark:bg-[#171D23] border border-[#E0E4E8] dark:border-[#26323D]">
-                    <button
-                      type="button"
-                      onClick={() => updateQty(marmita.id, -1)}
-                      aria-label={`Diminuir quantidade de ${marmita.nome}`}
-                      className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white dark:hover:bg-[#1C252D]"
-                    >
+                    <button type="button" onClick={() => updateQty(marmita.id, -1)} aria-label={`Diminuir ${marmita.nome}`} className="w-8 h-8 rounded-full flex items-center justify-center">
                       <Minus className="w-3.5 h-3.5" />
                     </button>
                     <span className="w-5 text-center text-sm font-bold">{quantidade}</span>
-                    <button
-                      type="button"
-                      onClick={() => updateQty(marmita.id, 1)}
-                      aria-label={`Aumentar quantidade de ${marmita.nome}`}
-                      className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white dark:hover:bg-[#1C252D]"
-                    >
+                    <button type="button" onClick={() => updateQty(marmita.id, 1)} aria-label={`Aumentar ${marmita.nome}`} className="w-8 h-8 rounded-full flex items-center justify-center">
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => removeMarmita(marmita.id)}
-                    aria-label={`Remover ${marmita.nome} do carrinho`}
-                    className="w-10 h-10 rounded-xl flex items-center justify-center text-[#E53935] hover:bg-[#E53935]/10"
-                  >
+                  <button type="button" onClick={() => removeMarmita(marmita.id)} aria-label={`Remover ${marmita.nome}`} className="w-10 h-10 rounded-xl flex items-center justify-center text-[#E53935] hover:bg-[#E53935]/10">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -262,36 +424,21 @@ export const CarrinhoPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Validação de CEP / Área de cobertura (RN05) */}
           <div className="mymita-card p-4 space-y-3">
             <label htmlFor="cep-check" className="flex items-center gap-2 text-sm font-bold">
               <MapPin className="w-4 h-4 text-[#E53935]" /> Calcular frete e área de cobertura (RN05)
             </label>
             <div className="flex gap-2">
-              <input
-                id="cep-check"
-                type="text"
-                value={cepCheck}
-                onChange={(e) => setCepCheck(e.target.value)}
-                placeholder="Ex: 72445-020"
-                className="mymita-input flex-1"
-              />
-              <button type="button" onClick={handleValidarCep} className="mymita-btn-secondary">
-                Validar CEP
-              </button>
+              <input id="cep-check" type="text" value={cepCheck} onChange={(e) => setCepCheck(e.target.value)} placeholder="Ex: 72445-020" className="mymita-input flex-1" />
+              <button type="button" onClick={handleValidarCep} className="mymita-btn-secondary">Validar CEP</button>
             </div>
             {cobertura && (
-              <p
-                className={`text-xs font-semibold ${
-                  cobertura.atendido ? 'text-[#2E7D32] dark:text-emerald-400' : 'text-[#E53935]'
-                }`}
-              >
+              <p className={`text-xs font-semibold ${cobertura.atendido ? 'text-[#2E7D32] dark:text-emerald-400' : 'text-[#E53935]'}`}>
                 {cobertura.mensagem}
               </p>
             )}
           </div>
 
-          {/* Card Resumo da Compra + Botão Vermelho com Cadeado (100% fiel à p. 28!) */}
           <div className="mymita-card p-5 space-y-3">
             <h2 className="font-bold text-base">Resumo da compra</h2>
             <div className="space-y-2 text-sm">
@@ -308,55 +455,30 @@ export const CarrinhoPage: React.FC = () => {
                 <span>R$ {total.toFixed(2).replace('.', ',')}</span>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => setStep('CHECKOUT')}
-              className="mymita-btn-primary w-full mt-2"
-            >
+            <button type="button" onClick={() => setStep('CHECKOUT')} className="mymita-btn-primary w-full mt-2">
               <Lock className="w-4 h-4" />
               Finalizar compra
             </button>
           </div>
         </>
       ) : (
-        /* Etapa de Checkout (Endereço + Agendamento + Pagamento) */
-        <form onSubmit={handleConfirmarPedido} className="space-y-5">
+        <form onSubmit={handleIniciarPagamentoMp} className="space-y-5">
           <div className="mymita-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base">1. Endereço de entrega</h2>
-              <button
-                type="button"
-                onClick={() => setShowNovoEndereco((s) => !s)}
-                className="text-xs font-bold text-[#E53935] hover:underline"
-              >
-                {showNovoEndereco ? 'Cancelar' : '+ Novo endereço'}
+              <button type="button" onClick={() => setShowNovoEndereco((s) => !s)} className="text-xs font-bold text-[#E53935] hover:underline">
+                {showNovoEndereco ? 'Fechar formulário' : '+ Novo endereço'}
               </button>
             </div>
 
             <div className="space-y-2">
               {enderecos.map((end) => (
-                <label
-                  key={end.id}
-                  className={`flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer ${
-                    enderecoId === end.id
-                      ? 'border-[#E53935] bg-[#E53935]/5'
-                      : 'border-[#E8ECEF] dark:border-[#26323D]'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="endereco"
-                    checked={enderecoId === end.id}
-                    onChange={() => setEnderecoId(end.id)}
-                    className="accent-[#E53935]"
-                  />
+                <label key={end.id} className={`flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer ${enderecoId === end.id ? 'border-[#E53935] bg-[#E53935]/5' : 'border-[#E8ECEF] dark:border-[#26323D]'}`}>
+                  <input type="radio" name="endereco" checked={enderecoId === end.id} onChange={() => setEnderecoId(end.id)} className="accent-[#E53935]" />
                   <div className="text-sm">
-                    <p className="font-bold">
-                      {end.apelido || 'Endereço'} — CEP {end.cep}
-                    </p>
+                    <p className="font-bold">{end.apelido || 'Endereço'} — CEP {end.cep}</p>
                     <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
-                      {end.logradouro}, {end.numero} {end.complemento ? `• ${end.complemento}` : ''} — {end.bairro}, {end.cidade}/{end.uf}
+                      {end.logradouro}, {end.numero} — {end.bairro}, {end.cidade}/{end.uf}
                     </p>
                   </div>
                 </label>
@@ -365,52 +487,18 @@ export const CarrinhoPage: React.FC = () => {
 
             {showNovoEndereco && (
               <div className="p-4 rounded-xl bg-[#F8F9FA] dark:bg-[#171D23] space-y-3 border border-[#E8ECEF] dark:border-[#26323D]">
+                <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
+                  CEPs atendidos: DF (`70000-000` a `73699-999`), SP, RJ e GO.
+                </p>
                 <div className="grid sm:grid-cols-3 gap-3">
-                  <input
-                    type="text"
-                    placeholder="CEP (ex: 72445020)"
-                    value={novoEnd.cep}
-                    onChange={(e) => setNovoEnd({ ...novoEnd, cep: e.target.value })}
-                    className="mymita-input"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Logradouro"
-                    value={novoEnd.logradouro}
-                    onChange={(e) => setNovoEnd({ ...novoEnd, logradouro: e.target.value })}
-                    className="mymita-input sm:col-span-2"
-                  />
+                  <input type="text" placeholder="CEP (ex: 72445020)" value={novoEnd.cep} onChange={(e) => setNovoEnd({ ...novoEnd, cep: e.target.value })} className="mymita-input" />
+                  <input type="text" placeholder="Logradouro / Rua" value={novoEnd.logradouro} onChange={(e) => setNovoEnd({ ...novoEnd, logradouro: e.target.value })} className="mymita-input sm:col-span-2" />
                 </div>
                 <div className="grid sm:grid-cols-4 gap-3">
-                  <input
-                    type="text"
-                    placeholder="Número"
-                    value={novoEnd.numero}
-                    onChange={(e) => setNovoEnd({ ...novoEnd, numero: e.target.value })}
-                    className="mymita-input"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Bairro"
-                    value={novoEnd.bairro}
-                    onChange={(e) => setNovoEnd({ ...novoEnd, bairro: e.target.value })}
-                    className="mymita-input"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Cidade"
-                    value={novoEnd.cidade}
-                    onChange={(e) => setNovoEnd({ ...novoEnd, cidade: e.target.value })}
-                    className="mymita-input"
-                  />
-                  <input
-                    type="text"
-                    maxLength={2}
-                    placeholder="UF"
-                    value={novoEnd.uf}
-                    onChange={(e) => setNovoEnd({ ...novoEnd, uf: e.target.value })}
-                    className="mymita-input"
-                  />
+                  <input type="text" placeholder="Número" value={novoEnd.numero} onChange={(e) => setNovoEnd({ ...novoEnd, numero: e.target.value })} className="mymita-input" />
+                  <input type="text" placeholder="Bairro" value={novoEnd.bairro} onChange={(e) => setNovoEnd({ ...novoEnd, bairro: e.target.value })} className="mymita-input" />
+                  <input type="text" placeholder="Cidade" value={novoEnd.cidade} onChange={(e) => setNovoEnd({ ...novoEnd, cidade: e.target.value })} className="mymita-input" />
+                  <input type="text" maxLength={2} placeholder="UF" value={novoEnd.uf} onChange={(e) => setNovoEnd({ ...novoEnd, uf: e.target.value })} className="mymita-input" />
                 </div>
                 <button type="button" onClick={handleCriarEndereco} className="mymita-btn-green text-sm">
                   Salvar endereço (valida cobertura RN05)
@@ -423,29 +511,12 @@ export const CarrinhoPage: React.FC = () => {
             <h2 className="font-bold text-base">2. Agendamento da entrega</h2>
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label htmlFor="chk-data" className="block text-sm font-semibold mb-1">
-                  Data de entrega
-                </label>
-                <input
-                  id="chk-data"
-                  type="date"
-                  min={minDate}
-                  value={dataEntrega}
-                  onChange={(e) => setDataEntrega(e.target.value)}
-                  className="mymita-input"
-                  required
-                />
+                <label htmlFor="chk-data" className="block text-sm font-semibold mb-1">Data de entrega</label>
+                <input id="chk-data" type="date" min={minDate} value={dataEntrega} onChange={(e) => setDataEntrega(e.target.value)} className="mymita-input" required />
               </div>
               <div>
-                <label htmlFor="chk-janela" className="block text-sm font-semibold mb-1">
-                  Janela de horário
-                </label>
-                <select
-                  id="chk-janela"
-                  value={janelaHorario}
-                  onChange={(e) => setJanelaHorario(e.target.value)}
-                  className="mymita-input"
-                >
+                <label htmlFor="chk-janela" className="block text-sm font-semibold mb-1">Janela de horário</label>
+                <select id="chk-janela" value={janelaHorario} onChange={(e) => setJanelaHorario(e.target.value)} className="mymita-input">
                   <option value="09:00 - 12:00">Manhã (09:00 - 12:00)</option>
                   <option value="14:00 - 17:00">Tarde (14:00 - 17:00)</option>
                   <option value="18:00 - 20:00">Noite (18:00 - 20:00)</option>
@@ -453,63 +524,49 @@ export const CarrinhoPage: React.FC = () => {
               </div>
             </div>
             <div>
-              <label htmlFor="chk-obs" className="block text-sm font-semibold mb-1">
-                Observações para a cozinha/entregador (opcional)
-              </label>
-              <input
-                id="chk-obs"
-                type="text"
-                value={observacoes}
-                onChange={(e) => setObservacoes(e.target.value)}
-                placeholder="Ex: Deixar na portaria"
-                className="mymita-input"
-              />
+              <label htmlFor="chk-obs" className="block text-sm font-semibold mb-1">Observações (opcional)</label>
+              <input id="chk-obs" type="text" value={observacoes} onChange={(e) => setObservacoes(e.target.value)} placeholder="Ex: Deixar na portaria" className="mymita-input" />
             </div>
           </div>
 
           <div className="mymita-card p-5 space-y-4">
-            <h2 className="font-bold text-base">3. Pagamento Seguro (PCI-DSS / Sandbox)</h2>
-            <div className="grid sm:grid-cols-3 gap-3">
-              {[
-                { id: 'CARTAO_CREDITO', label: 'Cartão de Crédito', icon: CreditCard },
-                { id: 'PIX', label: 'PIX Instantâneo', icon: QrCode },
-                { id: 'VALE_REFEICAO', label: 'Vale-Refeição', icon: CreditCard },
-              ].map((pg) => {
-                const Icon = pg.icon;
-                const active = formaPagamento === pg.id;
-                return (
-                  <button
-                    key={pg.id}
-                    type="button"
-                    onClick={() => setFormaPagamento(pg.id as typeof formaPagamento)}
-                    aria-pressed={active}
-                    className={`min-h-[52px] rounded-xl border flex items-center justify-center gap-2 text-sm font-semibold transition ${
-                      active
-                        ? 'border-[#E53935] bg-[#E53935]/10 text-[#E53935]'
-                        : 'border-[#DCE1E7] dark:border-[#26323D]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    {pg.label}
-                  </button>
-                );
-              })}
+            <h2 className="font-bold text-base">3. Forma de pagamento — Mercado Pago</h2>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setFormaPagamento('PIX')}
+                aria-pressed={formaPagamento === 'PIX'}
+                className={`min-h-[56px] p-3 rounded-xl border flex items-center justify-center gap-2 text-sm font-semibold transition ${
+                  formaPagamento === 'PIX'
+                    ? 'border-[#2E7D32] bg-[#2E7D32]/10 text-[#2E7D32] dark:text-emerald-300'
+                    : 'border-[#DCE1E7] dark:border-[#26323D]'
+                }`}
+              >
+                <QrCode className="w-5 h-5" /> PIX Instantâneo (QR Code)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormaPagamento('CARTAO_CREDITO')}
+                aria-pressed={formaPagamento === 'CARTAO_CREDITO'}
+                className={`min-h-[56px] p-3 rounded-xl border flex items-center justify-center gap-2 text-sm font-semibold transition ${
+                  formaPagamento === 'CARTAO_CREDITO'
+                    ? 'border-[#009EE3] bg-[#009EE3]/10 text-[#009EE3]'
+                    : 'border-[#DCE1E7] dark:border-[#26323D]'
+                }`}
+              >
+                <CreditCard className="w-5 h-5" /> Cartão (Checkout Pro MP)
+              </button>
             </div>
             <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
-              Nenhum dado de cartão é armazenado localmente (RNF04). Total a pagar:{' '}
-              <strong className="text-[#202124] dark:text-white">
-                R$ {total.toFixed(2).replace('.', ',')}
-              </strong>
+              Processamento 100% seguro pela API oficial do <strong>Mercado Pago</strong> (PCI-DSS). Nenhum dado de cartão é armazenado no MYMita.
             </p>
           </div>
 
           <div className="flex gap-3">
-            <button type="button" onClick={() => setStep('CARRINHO')} className="mymita-btn-secondary">
-              Voltar ao carrinho
-            </button>
+            <button type="button" onClick={() => setStep('CARRINHO')} className="mymita-btn-secondary">Voltar</button>
             <button type="submit" disabled={loading} className="mymita-btn-primary flex-1">
               <Lock className="w-4 h-4" />
-              {loading ? 'Processando pagamento...' : `Confirmar pedido (R$ ${total.toFixed(2).replace('.', ',')})`}
+              {loading ? 'Conectando ao Mercado Pago...' : `Pagar R$ ${total.toFixed(2).replace('.', ',')} com Mercado Pago`}
             </button>
           </div>
         </form>

@@ -283,7 +283,7 @@ export const OnboardingPage: React.FC = () => {
 
         <button type="submit" disabled={loading} className="mymita-btn-primary w-full">
           <CheckCircle2 className="w-5 h-5" />
-          {loading ? 'Calculando metas e gerando cardápio...' : 'Salvar perfil e gerar meu plano com IA'}
+          {loading ? 'Calculando suas metas...' : 'Salvar perfil e escolher meu plano'}
         </button>
       </form>
     </div>

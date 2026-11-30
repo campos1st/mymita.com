@@ -4,8 +4,11 @@ import {
   ArrowRight,
   Calendar,
   CalendarDays,
+  CheckCircle2,
   ChevronRight,
+  Clock,
   Coffee,
+  CreditCard,
   Droplets,
   Flame,
   LayoutGrid,
@@ -21,7 +24,16 @@ import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { MealDetailModal } from '../components/MealDetailModal';
-import type { CardapioPlanejado, DiaSemana, Marmita, PerfilNutricional, Plano, TipoRefeicao } from '../types';
+import type {
+  Assinatura,
+  CardapioPlanejado,
+  DiaSemana,
+  Marmita,
+  Pedido,
+  PerfilNutricional,
+  Plano,
+  TipoRefeicao,
+} from '../types';
 
 const DIAS_SEMANA: { key: DiaSemana; label: string; num: string }[] = [
   { key: 'SEG', label: 'Seg', num: '26' },
@@ -46,15 +58,18 @@ const getMealIcon = (tipo: TipoRefeicao) => {
 
 export const HomePage: React.FC = () => {
   const { user } = useAuth();
-  const { addMarmita } = useCart();
+  const { addMarmita, selectPlan } = useCart();
   const navigate = useNavigate();
 
   const [selectedDay, setSelectedDay] = useState<DiaSemana>('SEG');
   const [cardapio, setCardapio] = useState<CardapioPlanejado | null>(null);
   const [perfil, setPerfil] = useState<PerfilNutricional | null>(null);
+  const [assinaturas, setAssinaturas] = useState<Assinatura[]>([]);
+  const [pedidosPendentes, setPedidosPendentes] = useState<Pedido[]>([]);
   const [publicMarmitas, setPublicMarmitas] = useState<Marmita[]>([]);
   const [publicPlanos, setPublicPlanos] = useState<Plano[]>([]);
   const [selectedMarmita, setSelectedMarmita] = useState<Marmita | null>(null);
+  const [loadingDash, setLoadingDash] = useState(false);
 
   useEffect(() => {
     if (user?.role === 'NUTRICIONISTA') {
@@ -65,13 +80,34 @@ export const HomePage: React.FC = () => {
       navigate('/admin', { replace: true });
       return;
     }
+    if (user && !user.onboardingConcluido) {
+      navigate('/onboarding', { replace: true });
+      return;
+    }
+
     if (user) {
-      Promise.all([api.getCardapioAtual(), api.getPerfil()])
-        .then(([c, p]) => {
-          setCardapio(c);
+      setLoadingDash(true);
+      Promise.all([
+        api.getPerfil(),
+        api.listarAssinaturas(),
+        api.listarPedidos(),
+        api.listarPlanos(),
+      ])
+        .then(async ([p, ass, peds, planos]) => {
           setPerfil(p);
+          setAssinaturas(ass);
+          setPedidosPendentes(peds.filter((x) => x.statusEntrega === 'AGUARDANDO_PAGAMENTO'));
+          setPublicPlanos(planos);
+          const ativa = ass.find((a) => a.status === 'ATIVA');
+          if (ativa) {
+            const c = await api.getCardapioAtual();
+            setCardapio(c);
+          } else {
+            setCardapio(null);
+          }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setLoadingDash(false));
     } else {
       Promise.all([api.listarMarmitas(), api.listarPlanos()])
         .then(([m, pl]) => {
@@ -82,39 +118,57 @@ export const HomePage: React.FC = () => {
     }
   }, [user, navigate]);
 
+  const handleAssinarPlano = (p: Plano) => {
+    selectPlan(p);
+    navigate('/carrinho');
+  };
+
   // Landing Page Pública (quando não logado)
   if (!user) {
     return (
       <div className="space-y-12 py-4">
         <section className="mymita-card p-6 sm:p-10 bg-gradient-to-br from-white via-white to-[#E8F5E9]/70 dark:from-[#1C252D] dark:via-[#1C252D] dark:to-[#143628]/70 overflow-hidden relative">
-          <div className="max-w-2xl space-y-5">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#E53935]/10 text-[#E53935]">
-              <Sparkles className="w-3.5 h-3.5" /> IA Nutricional + Nutricionista CRN + Entregas Recorrentes
-            </span>
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
-              Sua alimentação saudável no <span className="text-[#E53935]">piloto automático.</span>
-            </h1>
-            <p className="text-base text-[#5F6368] dark:text-[#94A3B8]">
-              Receba marmitas fitness frescas alinhadas exatamente às suas metas de calorias e macronutrientes, com assistente de IA Gemini e acompanhamento de nutricionista.
-            </p>
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Link to="/cadastro" className="mymita-btn-primary">
-                Montar meu plano agora
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-              <Link to="/login" className="mymita-btn-secondary">
-                Já tenho conta
-              </Link>
-              <Link to="/catalogo" className="mymita-btn-secondary">
-                Explorar catálogo
-              </Link>
-            </div>
-            <div className="flex flex-wrap gap-4 pt-2 text-xs text-[#5F6368] dark:text-[#94A3B8]">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Bloqueio estrito de alergênicos (RN02)
+          <div className="flex flex-col md:flex-row items-center justify-between gap-8">
+            <div className="max-w-2xl space-y-5">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#E53935]/10 text-[#E53935]">
+                <Sparkles className="w-3.5 h-3.5" /> Assistente Mila + Nutricionista CRN + Mercado Pago
               </span>
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Acessibilidade WCAG 2.1 AA & LGPD
+              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
+                Sua alimentação saudável no <span className="text-[#E53935]">piloto automático.</span>
+              </h1>
+              <p className="text-base text-[#5F6368] dark:text-[#94A3B8]">
+                Crie sua conta, calcule suas metas nutricionais no onboarding e assine um plano recorrente com a ajuda da <strong>Mila</strong> para receber marmitas fitness sob medida.
+              </p>
+              <div className="flex flex-wrap gap-3 pt-2">
+                <Link to="/cadastro" className="mymita-btn-primary">
+                  Criar conta e começar
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+                <Link to="/login" className="mymita-btn-secondary">
+                  Já tenho conta
+                </Link>
+                <Link to="/catalogo" className="mymita-btn-secondary">
+                  Explorar catálogo
+                </Link>
+              </div>
+              <div className="flex flex-wrap gap-4 pt-2 text-xs text-[#5F6368] dark:text-[#94A3B8]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Bloqueio estrito de alergênicos (RN02)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Pagamento seguro via Mercado Pago
+                </span>
+              </div>
+            </div>
+
+            <div className="shrink-0 flex flex-col items-center gap-2">
+              <img
+                src="/mila-avatar.jpg"
+                alt="Mila, assistente nutricional 3D do MYMita"
+                className="w-36 h-36 sm:w-44 sm:h-44 rounded-full object-cover ring-4 ring-[#2E7D32]/30 shadow-xl animate-mila-float"
+              />
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#E8F5E9] dark:bg-[#143628] text-[#2E7D32] dark:text-emerald-300">
+                Oi! Eu sou a Mila 👋
               </span>
             </div>
           </div>
@@ -196,7 +250,7 @@ export const HomePage: React.FC = () => {
                     </span>
                   </p>
                   <Link to="/cadastro" className="mymita-btn-primary w-full">
-                    Assinar plano
+                    Criar conta e assinar
                   </Link>
                 </div>
               </div>
@@ -209,11 +263,162 @@ export const HomePage: React.FC = () => {
     );
   }
 
-  // Tela 1 — Início / Dashboard do Assinante (Fiel ao protótipo p. 25)
+  if (loadingDash) {
+    return (
+      <div className="py-16 text-center text-sm text-[#5F6368] dark:text-[#94A3B8]">
+        Carregando seu painel MYMita...
+      </div>
+    );
+  }
+
+  const assinaturaAtiva = assinaturas.find((a) => a.status === 'ATIVA');
+
+  // === ESTADO SEM ASSINATURA ATIVA (RN03 — Etapa 3 da Jornada: Assinar Plano) ===
+  if (!assinaturaAtiva) {
+    return (
+      <div className="space-y-6">
+        <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+              Olá, {user.nome.split(' ')[0]}!
+            </h1>
+            <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
+              Seu perfil biométrico já está pronto. Escolha um plano abaixo para liberar seu cardápio semanal!
+            </p>
+          </div>
+          <Link to="/onboarding" className="mymita-btn-secondary text-xs self-start">
+            Editar dados biométricos
+          </Link>
+        </section>
+
+        {/* Stepper da Jornada do Usuário */}
+        <section className="mymita-card p-5 space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-[#E8F5E9] dark:bg-[#143628] text-[#1B5E20] dark:text-emerald-200 font-semibold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" /> 1. Conta criada
+            </div>
+            <div className="p-3 rounded-xl bg-[#E8F5E9] dark:bg-[#143628] text-[#1B5E20] dark:text-emerald-200 font-semibold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" /> 2. Metas calculadas
+            </div>
+            <div className="p-3 rounded-xl bg-[#E53935]/10 border border-[#E53935] text-[#E53935] font-bold flex items-center gap-2">
+              <CreditCard className="w-4 h-4 shrink-0" /> 3. Assinar plano
+            </div>
+            <div className="p-3 rounded-xl bg-[#F5F5F5] dark:bg-[#171D23] text-[#5F6368] dark:text-[#94A3B8] font-medium flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 shrink-0" /> 4. Cardápio liberado
+            </div>
+          </div>
+
+          {/* Metas calculadas no Onboarding */}
+          {perfil && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E8ECEF] dark:border-[#26323D]">
+              <div className="p-3 rounded-xl bg-[#F8F9FA] dark:bg-[#171D23]">
+                <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Objetivo</p>
+                <p className="font-bold text-sm">{perfil.objetivo || 'SAÚDE'}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F8F9FA] dark:bg-[#171D23]">
+                <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Meta Diária</p>
+                <p className="font-bold text-sm text-[#E53935]">{perfil.metaKcal || 2000} kcal</p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F8F9FA] dark:bg-[#171D23]">
+                <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Proteínas</p>
+                <p className="font-bold text-sm text-[#2E7D32] dark:text-emerald-400">
+                  {perfil.metaProteinaG || 140} g/dia
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F8F9FA] dark:bg-[#171D23]">
+                <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Hidratação</p>
+                <p className="font-bold text-sm text-[#1E88E5]">
+                  {Number(perfil.metaAguaLitros || 2.5).toFixed(1).replace('.', ',')} L/dia
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Aviso de pagamento pendente no Mercado Pago (se houver) */}
+        {pedidosPendentes.length > 0 && (
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Clock className="w-6 h-6 text-amber-600 dark:text-amber-400 shrink-0" />
+              <div>
+                <p className="font-bold text-sm text-amber-900 dark:text-amber-200">
+                  Você tem {pedidosPendentes.length} pagamento(s) aguardando confirmação no Mercado Pago
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300/80">
+                  Assim que o pagamento for confirmado, sua assinatura e cardápio semanal serão liberados automaticamente (RN03).
+                </p>
+              </div>
+            </div>
+            <Link to="/mais" className="mymita-btn-primary text-xs shrink-0">
+              Verificar pagamento
+            </Link>
+          </div>
+        )}
+
+        {/* Planos Recomendados para Assinar Agora */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-extrabold">Escolha seu plano para começar</h2>
+              <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
+                Pagamento seguro via PIX ou Cartão no Mercado Pago • Pausa flexível para viagens
+              </p>
+            </div>
+            <Link to="/catalogo" className="text-xs font-bold text-[#E53935] hover:underline">
+              Ou comprar marmitas avulsas →
+            </Link>
+          </div>
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {publicPlanos.map((p) => (
+              <article
+                key={p.id}
+                className={`mymita-card p-5 flex flex-col justify-between gap-4 ${
+                  p.destaque ? 'ring-2 ring-[#E53935]' : ''
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#E8F5E9] dark:bg-[#143628] text-[#2E7D32] dark:text-emerald-300">
+                      {p.frequencia} • {p.qtdMarmitas} refeições
+                    </span>
+                    {p.destaque && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#E53935] text-white">
+                        Recomendado
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-lg font-extrabold">{p.nomePlano}</h3>
+                  <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">{p.descricao}</p>
+                </div>
+
+                <div className="space-y-3 pt-3 border-t border-[#E8ECEF] dark:border-[#26323D]">
+                  <p className="text-2xl font-extrabold">
+                    R$ {Number(p.preco).toFixed(2).replace('.', ',')}
+                    <span className="text-xs font-normal text-[#5F6368] dark:text-[#94A3B8]">
+                      /{p.frequencia === 'SEMANAL' ? 'sem' : 'mês'}
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleAssinarPlano(p)}
+                    className="mymita-btn-primary w-full text-sm"
+                  >
+                    Assinar com Mercado Pago <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  // === TELA 1 COMPLETA — ASSINANTE ATIVO (Fiel ao protótipo p. 25) ===
   const refeicoesDia = (cardapio?.itens || []).filter((i) => i.diaSemana === selectedDay);
-  // Exibe 4 principais cards no grid 2x2 como no protótipo (Café, Almoço, Lanche da tarde, Jantar)
   const cardsPrincipais = refeicoesDia.filter((i) => i.tipoRefeicao !== 'LANCHE_MANHA').slice(0, 4);
-  const macrosDia = cardapio?.macrosPorDia?.[selectedDay] || { kcal: 1450, proteinaG: 85, carboG: 140, gorduraG: 45, fibraG: 20 };
+  const macrosDia = cardapio?.macrosPorDia?.[selectedDay] || { kcal: 0, proteinaG: 0, carboG: 0, gorduraG: 0, fibraG: 0 };
 
   const metaKcal = perfil?.metaKcal || 1800;
   const metaProt = perfil?.metaProteinaG || 120;
@@ -223,21 +428,19 @@ export const HomePage: React.FC = () => {
   const aguaAtual = Math.min(metaAgua, Number((metaAgua * 0.6).toFixed(1)));
   const pctMeta = Math.min(100, Math.round((kcalConsumidas / metaKcal) * 100));
 
-  // SVG Ring geometry
   const radius = 26;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (pctMeta / 100) * circumference;
 
   return (
     <div className="space-y-6">
-      {/* Saudação + Pill de Data (igual p. 25) */}
       <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
             Olá, {user.nome.split(' ')[0]}!
           </h1>
           <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
-            Sua alimentação saudável no piloto automático.
+            Plano ativo: <strong className="text-[#2E7D32] dark:text-emerald-400">{assinaturaAtiva.plano.nomePlano}</strong>
           </p>
         </div>
         <div className="inline-flex items-center gap-2 self-start sm:self-auto px-3.5 py-2 rounded-xl bg-white dark:bg-[#1C252D] border border-[#E8ECEF] dark:border-[#26323D] text-xs font-semibold">
@@ -246,7 +449,6 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Seletor Semanal de 7 dias (card vermelho no dia ativo — igual p. 25) */}
       <section aria-label="Seletor de dias da semana" className="mymita-card p-2">
         <div className="grid grid-cols-7 gap-1.5">
           {DIAS_SEMANA.map((d) => {
@@ -273,7 +475,6 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Suas refeições de hoje — Grid 2x2 fiel ao protótipo p. 25 */}
       <section aria-labelledby="titulo-refeicoes-hoje" className="space-y-3">
         <div>
           <h2 id="titulo-refeicoes-hoje" className="text-lg font-bold">
@@ -316,7 +517,6 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Banner Verde CTA — "Seu plano alimentar completo" (igual p. 25) */}
       <Link
         to="/plano"
         className="flex items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl bg-[#E8F5E9] dark:bg-gradient-to-r dark:from-[#123324] dark:to-[#194732] border border-[#2E7D32]/25 hover:brightness-95 dark:hover:brightness-110 transition"
@@ -337,49 +537,23 @@ export const HomePage: React.FC = () => {
         <ArrowRight className="w-5 h-5 text-[#2E7D32] dark:text-emerald-300 shrink-0" />
       </Link>
 
-      {/* Card Meta do dia — Anel circular SVG + Calorias, Proteínas, Água (igual p. 25) */}
       <section aria-labelledby="titulo-meta-dia" className="mymita-card p-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex items-center gap-4">
             <div className="relative w-16 h-16 shrink-0">
               <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
-                <circle
-                  cx="32"
-                  cy="32"
-                  r={radius}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="6"
-                  className="text-[#E8ECEF] dark:text-[#26323D]"
-                />
-                <circle
-                  cx="32"
-                  cy="32"
-                  r={radius}
-                  fill="none"
-                  stroke="#2E7D32"
-                  strokeWidth="6"
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={strokeDashoffset}
-                />
+                <circle cx="32" cy="32" r={radius} fill="none" stroke="currentColor" strokeWidth="6" className="text-[#E8ECEF] dark:text-[#26323D]" />
+                <circle cx="32" cy="32" r={radius} fill="none" stroke="#2E7D32" strokeWidth="6" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={strokeDashoffset} />
               </svg>
               <span className="absolute inset-0 flex items-center justify-center text-sm font-extrabold text-[#2E7D32] dark:text-emerald-400">
                 {pctMeta}%
               </span>
             </div>
             <div>
-              <h2 id="titulo-meta-dia" className="font-bold text-base">
-                Meta do dia
-              </h2>
+              <h2 id="titulo-meta-dia" className="font-bold text-base">Meta do dia</h2>
               <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
                 {pctMeta >= 75 ? 'Você está indo muito bem!' : 'Continue registrando suas refeições!'}
               </p>
-              {perfil?.metasDefinidasNutri && (
-                <span className="inline-block mt-1 text-[11px] font-semibold text-[#2E7D32] dark:text-emerald-400">
-                  ✓ Prescrito por {perfil.nutricionistaNome || 'Nutricionista'}
-                </span>
-              )}
             </div>
           </div>
 
@@ -389,8 +563,7 @@ export const HomePage: React.FC = () => {
               <div>
                 <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Calorias</p>
                 <p className="text-xs sm:text-sm font-bold">
-                  {kcalConsumidas}{' '}
-                  <span className="font-normal text-[#5F6368] dark:text-[#94A3B8]">/ {metaKcal}</span>
+                  {kcalConsumidas} <span className="font-normal text-[#5F6368] dark:text-[#94A3B8]">/ {metaKcal}</span>
                 </p>
               </div>
             </div>
@@ -399,8 +572,7 @@ export const HomePage: React.FC = () => {
               <div>
                 <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Proteínas</p>
                 <p className="text-xs sm:text-sm font-bold">
-                  {protConsumidas}{' '}
-                  <span className="font-normal text-[#5F6368] dark:text-[#94A3B8]">/ {metaProt}g</span>
+                  {protConsumidas} <span className="font-normal text-[#5F6368] dark:text-[#94A3B8]">/ {metaProt}g</span>
                 </p>
               </div>
             </div>
@@ -409,10 +581,7 @@ export const HomePage: React.FC = () => {
               <div>
                 <p className="text-[11px] text-[#5F6368] dark:text-[#94A3B8]">Água</p>
                 <p className="text-xs sm:text-sm font-bold">
-                  {aguaAtual.toFixed(1).replace('.', ',')}{' '}
-                  <span className="font-normal text-[#5F6368] dark:text-[#94A3B8]">
-                    / {metaAgua.toFixed(1).replace('.', ',')}L
-                  </span>
+                  {aguaAtual.toFixed(1).replace('.', ',')} <span className="font-normal text-[#5F6368] dark:text-[#94A3B8]">/ {metaAgua.toFixed(1).replace('.', ',')}L</span>
                 </p>
               </div>
             </div>
@@ -420,11 +589,8 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Ações rápidas (igual p. 25) */}
       <section aria-labelledby="titulo-acoes-rapidas" className="space-y-3">
-        <h2 id="titulo-acoes-rapidas" className="text-base font-bold">
-          Ações rápidas
-        </h2>
+        <h2 id="titulo-acoes-rapidas" className="text-base font-bold">Ações rápidas</h2>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {[
             { to: '/plano', label: 'Meu Plano', icon: CalendarDays, bg: 'bg-[#E53935]/10 text-[#E53935]' },

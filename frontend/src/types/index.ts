@@ -6,7 +6,7 @@ export type CategoriaMarmita = 'FIT' | 'LOW_CARB' | 'HIPERTROFIA' | 'VEGANA';
 export type TipoRefeicao = 'CAFE_MANHA' | 'LANCHE_MANHA' | 'ALMOCO' | 'LANCHE_TARDE' | 'JANTAR';
 export type DiaSemana = 'SEG' | 'TER' | 'QUA' | 'QUI' | 'SEX' | 'SAB' | 'DOM';
 export type FrequenciaPlano = 'SEMANAL' | 'MENSAL';
-export type StatusAssinatura = 'ATIVA' | 'PAUSADA' | 'SUSPENSA' | 'CANCELADA';
+export type StatusAssinatura = 'AGUARDANDO_PAGAMENTO' | 'ATIVA' | 'PAUSADA' | 'SUSPENSA' | 'CANCELADA';
 export type StatusAprovacaoCardapio = 'GERADO_IA' | 'APROVADO_NUTRI' | 'CONFIRMADO_CLIENTE';
 export type StatusEntrega =
   | 'AGUARDANDO_PAGAMENTO'
@@ -201,6 +201,34 @@ export interface Pedido {
   podeAlterarOuCancelar: boolean;
   criadoEm: string;
   itens: PedidoItem[];
+  mpInitPoint?: string;
+  pixQrCode?: string;
+  pixQrCodeBase64?: string;
+  mpStatus?: string;
+}
+
+export interface MercadoPagoCheckoutResponse {
+  pedidoId: number;
+  assinaturaId?: number | null;
+  valorTotal: number;
+  formaPagamento: string;
+  mode: 'PRODUCTION' | 'TEST' | 'SANDBOX_UNCONFIGURED';
+  needsSecret?: boolean;
+  message?: string;
+  paymentId?: string;
+  mpStatus?: string;
+  pixQrCode?: string | null;
+  pixQrCodeBase64?: string | null;
+  ticketUrl?: string | null;
+  preferenceId?: string;
+  initPoint?: string;
+}
+
+export interface MercadoPagoStatusResponse {
+  approved: boolean;
+  statusEntrega: StatusEntrega;
+  mpStatus: string;
+  needsSecret?: boolean;
 }
 
 export interface RelatorioProducao {

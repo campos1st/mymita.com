@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   Package,
   PauseCircle,
   PlayCircle,
+  RefreshCw,
   ShieldCheck,
   Sliders,
   Trash2,
@@ -27,6 +29,7 @@ const STATUS_STEPS: { key: StatusEntrega; label: string }[] = [
 export const MaisPage: React.FC = () => {
   const { user, refreshUser, logout } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [tab, setTab] = useState<'PEDIDOS' | 'ASSINATURA' | 'EVOLUCAO' | 'LGPD'>('PEDIDOS');
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
@@ -61,7 +64,49 @@ export const MaisPage: React.FC = () => {
 
   useEffect(() => {
     loadAll();
-  }, [user]);
+    const pgStatus = searchParams.get('pagamento');
+    const pedId = Number(searchParams.get('pedido'));
+    if (pgStatus && pedId) {
+      api
+        .verificarPagamentoMercadoPago(pedId)
+        .then((res) => {
+          if (res.approved) {
+            setFeedback({
+              type: 'ok',
+              msg: `Pagamento do pedido #${pedId} aprovado pelo Mercado Pago! Sua assinatura está ATIVA e o cardápio foi liberado.`,
+            });
+            loadAll();
+          } else {
+            setFeedback({
+              type: 'err',
+              msg: `Pedido #${pedId} ainda está com status "${res.mpStatus}" no Mercado Pago.`,
+            });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [user, searchParams]);
+
+  const handleVerificarPagamento = async (pedidoId: number) => {
+    setFeedback(null);
+    try {
+      const res = await api.verificarPagamentoMercadoPago(pedidoId);
+      if (res.approved) {
+        setFeedback({
+          type: 'ok',
+          msg: `Pagamento do pedido #${pedidoId} aprovado! Assinatura ativada e cardápio liberado.`,
+        });
+        loadAll();
+      } else {
+        setFeedback({
+          type: 'err',
+          msg: `Pedido #${pedidoId} ainda aguarda confirmação no Mercado Pago (${res.mpStatus}).`,
+        });
+      }
+    } catch (err) {
+      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao consultar Mercado Pago.' });
+    }
+  };
 
   const handleCancelarPedido = async (id: number) => {
     setFeedback(null);
@@ -256,15 +301,38 @@ export const MaisPage: React.FC = () => {
                         </span>
                       ))}
                     </div>
-                    {p.podeAlterarOuCancelar && (
-                      <button
-                        type="button"
-                        onClick={() => handleCancelarPedido(p.id)}
-                        className="text-xs font-bold text-[#E53935] hover:underline min-h-[36px]"
-                      >
-                        Cancelar pedido (&gt;24h — RN01)
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {p.statusEntrega === 'AGUARDANDO_PAGAMENTO' && (
+                        <>
+                          {p.mpInitPoint && (
+                            <a
+                              href={p.mpInitPoint}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mymita-btn-primary !min-h-[36px] !px-3 text-xs !bg-[#009EE3]"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" /> Pagar no Mercado Pago
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleVerificarPagamento(p.id)}
+                            className="mymita-btn-green !min-h-[36px] !px-3 text-xs"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" /> Verificar pagamento
+                          </button>
+                        </>
+                      )}
+                      {p.podeAlterarOuCancelar && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelarPedido(p.id)}
+                          className="text-xs font-bold text-[#E53935] hover:underline min-h-[36px]"
+                        >
+                          Cancelar pedido (&gt;24h — RN01)
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );

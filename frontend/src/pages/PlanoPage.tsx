@@ -32,6 +32,7 @@ const DIAS: { key: DiaSemana; curto: string; completo: string; dataLabel: string
 export const PlanoPage: React.FC = () => {
   const { addMarmita } = useCart();
   const [cardapio, setCardapio] = useState<CardapioPlanejado | null>(null);
+  const [temAssinatura, setTemAssinatura] = useState<boolean | null>(null);
   const [selectedDay, setSelectedDay] = useState<DiaSemana>('SEG');
   const [marmitasSeguras, setMarmitasSeguras] = useState<Marmita[]>([]);
   const [swapTarget, setSwapTarget] = useState<CardapioItem | null>(null);
@@ -40,12 +41,18 @@ export const PlanoPage: React.FC = () => {
 
   const loadData = async () => {
     try {
-      const [c, m] = await Promise.all([
-        api.getCardapioAtual(),
+      const [ativa, m] = await Promise.all([
+        api.possuiAssinaturaAtiva(),
         api.listarMarmitas({ filtrarAlergenos: true }),
       ]);
-      setCardapio(c);
+      setTemAssinatura(ativa);
       setMarmitasSeguras(m);
+      if (ativa) {
+        const c = await api.getCardapioAtual();
+        setCardapio(c);
+      } else {
+        setCardapio(null);
+      }
     } catch (err) {
       setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao carregar plano.' });
     }
@@ -102,6 +109,45 @@ export const PlanoPage: React.FC = () => {
   const diaInfo = DIAS.find((d) => d.key === selectedDay) || DIAS[0];
   const itensDia = (cardapio?.itens || []).filter((i) => i.diaSemana === selectedDay);
   const macrosDia = cardapio?.macrosPorDia?.[selectedDay];
+
+  if (temAssinatura === null) {
+    return (
+      <div className="py-16 text-center text-sm text-[#5F6368] dark:text-[#94A3B8]">
+        Verificando sua assinatura...
+      </div>
+    );
+  }
+
+  if (!temAssinatura) {
+    return (
+      <div className="max-w-xl mx-auto py-8">
+        <div className="mymita-card p-8 text-center space-y-5">
+          <img
+            src="/mila-avatar.jpg"
+            alt="Mila assistente nutricional MYMita"
+            className="w-24 h-24 rounded-full object-cover mx-auto ring-4 ring-[#2E7D32]/25"
+          />
+          <div className="space-y-2">
+            <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-[#E53935]/10 text-[#E53935]">
+              Assinatura necessária (RN03)
+            </span>
+            <h1 className="text-2xl font-extrabold">Seu plano alimentar ainda não está ativo</h1>
+            <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
+              Escolha um plano semanal ou mensal e conclua o pagamento via <strong>Mercado Pago</strong> para a Mila liberar seu cardápio semanal personalizado e agendar suas entregas.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+            <Link to="/" className="mymita-btn-primary">
+              Escolher meu plano agora <ArrowRight className="w-4 h-4" />
+            </Link>
+            <Link to="/mais" className="mymita-btn-secondary">
+              Verificar pagamento pendente
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
