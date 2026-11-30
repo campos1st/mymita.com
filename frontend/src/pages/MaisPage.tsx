@@ -14,7 +14,7 @@ import {
   Trash2,
   Truck,
 } from 'lucide-react';
-import { api, ApiError } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Assinatura, EvolucaoBiometrica, Pedido, StatusEntrega } from '../types';
 
@@ -59,7 +59,9 @@ export const MaisPage: React.FC = () => {
       setPedidos(p);
       setAssinaturas(a);
       setEvolucao(e);
-    } catch {}
+    } catch (err) {
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível carregar seus dados agora.') });
+    }
   };
 
   useEffect(() => {
@@ -83,7 +85,9 @@ export const MaisPage: React.FC = () => {
             });
           }
         })
-        .catch(() => {});
+        .catch((err) =>
+          setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível verificar o retorno do pagamento.') })
+        );
     }
   }, [user, searchParams]);
 
@@ -100,11 +104,11 @@ export const MaisPage: React.FC = () => {
       } else {
         setFeedback({
           type: 'err',
-          msg: `Pedido #${pedidoId} ainda aguarda confirmação no Mercado Pago (${res.mpStatus}).`,
+          msg: `Pedido #${pedidoId} ainda aguarda confirmação no Mercado Pago.`,
         });
       }
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao consultar Mercado Pago.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível consultar o Mercado Pago agora.') });
     }
   };
 
@@ -115,7 +119,7 @@ export const MaisPage: React.FC = () => {
       setFeedback({ type: 'ok', msg: `Pedido #${id} cancelado com sucesso.` });
       loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao cancelar.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível cancelar este pedido.') });
     }
   };
 
@@ -127,7 +131,7 @@ export const MaisPage: React.FC = () => {
       setFeedback({ type: 'ok', msg: 'Assinatura pausada por 14 dias (férias/viagem).' });
       loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao pausar.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível pausar sua assinatura.') });
     }
   };
 
@@ -138,16 +142,21 @@ export const MaisPage: React.FC = () => {
       setFeedback({ type: 'ok', msg: 'Assinatura reativada!' });
       loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao reativar.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível reativar sua assinatura.') });
     }
   };
 
   const handleCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    const pesoNum = Number(pesoKg);
+    if (!pesoNum || pesoNum < 30 || pesoNum > 300) {
+      setFeedback({ type: 'err', msg: 'Informe um peso válido entre 30 kg e 300 kg.' });
+      return;
+    }
     try {
       await api.registrarCheckIn({
-        pesoKg: Number(pesoKg),
+        pesoKg: pesoNum,
         percentualGordura: gordura ? Number(gordura) : null,
         aguaLitros: agua ? Number(agua) : null,
         notasPaciente: notas,
@@ -156,19 +165,23 @@ export const MaisPage: React.FC = () => {
       setFeedback({ type: 'ok', msg: 'Check-in de evolução registrado e compartilhado com seu nutricionista!' });
       loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao registrar check-in.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível registrar seu check-in.') });
     }
   };
 
   const handleSalvarDadosLgpd = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (!nome.trim() || nome.trim().length < 3) {
+      setFeedback({ type: 'err', msg: 'Informe seu nome completo antes de salvar.' });
+      return;
+    }
     try {
       await api.updateMe({ nome, cpf, telefone });
       await refreshUser();
-      setFeedback({ type: 'ok', msg: 'Seus dados pessoais foram atualizados (LGPD).' });
+      setFeedback({ type: 'ok', msg: 'Seus dados pessoais foram atualizados com sucesso.' });
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao atualizar dados.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível atualizar seus dados.') });
     }
   };
 
@@ -181,7 +194,7 @@ export const MaisPage: React.FC = () => {
       logout();
       navigate('/login');
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao excluir conta.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível excluir sua conta agora.') });
     }
   };
 
@@ -329,7 +342,7 @@ export const MaisPage: React.FC = () => {
                           onClick={() => handleCancelarPedido(p.id)}
                           className="text-xs font-bold text-[#E53935] hover:underline min-h-[36px]"
                         >
-                          Cancelar pedido (&gt;24h — RN01)
+                          Cancelar pedido
                         </button>
                       )}
                     </div>
@@ -570,7 +583,7 @@ export const MaisPage: React.FC = () => {
               <ShieldCheck className="w-5 h-5 text-[#2E7D32]" /> Portal de Privacidade — LGPD (Lei nº 13.709/2018)
             </h2>
             <p className="text-xs leading-relaxed text-[#5F6368] dark:text-[#94A3B8]">
-              Seus dados são protegidos com criptografia de senhas (BCrypt), autenticação stateless JWT e nenhum dado de cartão é armazenado na plataforma (conformidade PCI-DSS).
+              Seus dados são protegidos com criptografia segura e seus dados de cartão nunca são armazenados na plataforma.
             </p>
             <div className="p-3 rounded-xl bg-[#E8F5E9] dark:bg-[#143628] text-xs font-semibold text-[#1B5E20] dark:text-emerald-200">
               Consentimento explícito LGPD ativo desde{' '}

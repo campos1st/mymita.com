@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Lock,
   MessageCircle,
@@ -8,7 +9,7 @@ import {
   Unlock,
   Users,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import type {
   CardapioPlanejado,
   EvolucaoBiometrica,
@@ -35,28 +36,37 @@ export const NutricionistaPage: React.FC = () => {
   const [orientacoes, setOrientacoes] = useState('');
   const [msgChat, setMsgChat] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
 
   const notify = (m: string) => {
+    setErro(null);
     setToast(m);
     setTimeout(() => setToast(null), 3000);
   };
 
   useEffect(() => {
-    api.listarPacientes().then((list) => {
-      setPacientes(list);
-      if (list.length > 0) setSelectedId(list[0].clienteId);
-    });
+    api
+      .listarPacientes()
+      .then((list) => {
+        setPacientes(list);
+        if (list.length > 0) setSelectedId(list[0].clienteId);
+      })
+      .catch((err) => setErro(formatUserError(err, 'Não foi possível carregar a lista de pacientes.')));
   }, []);
 
   const loadProntuario = async (clienteId: string) => {
-    const data = await api.obterProntuario(clienteId);
-    setProntuario(data);
-    setMetaKcal(data.perfil.metaKcal || 1800);
-    setMetaProt(data.perfil.metaProteinaG || 120);
-    setMetaCarb(data.perfil.metaCarboG || 180);
-    setMetaGord(data.perfil.metaGorduraG || 60);
-    setObsClinicas(data.perfil.observacoesClinicas || '');
-    setOrientacoes(data.cardapio?.orientacoesNutri || '');
+    try {
+      const data = await api.obterProntuario(clienteId);
+      setProntuario(data);
+      setMetaKcal(data.perfil.metaKcal || 1800);
+      setMetaProt(data.perfil.metaProteinaG || 120);
+      setMetaCarb(data.perfil.metaCarboG || 180);
+      setMetaGord(data.perfil.metaGorduraG || 60);
+      setObsClinicas(data.perfil.observacoesClinicas || '');
+      setOrientacoes(data.cardapio?.orientacoesNutri || '');
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível carregar o prontuário do paciente.'));
+    }
   };
 
   useEffect(() => {
@@ -66,37 +76,53 @@ export const NutricionistaPage: React.FC = () => {
   const handleSalvarMetas = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedId) return;
-    await api.ajustarMetasNutri(selectedId, {
-      metaKcal,
-      metaProteinaG: metaProt,
-      metaCarboG: metaCarb,
-      metaGorduraG: metaGord,
-      observacoesClinicas: obsClinicas,
-    });
-    notify('Metas clínicas salvas! A IA agora obedece rigorosamente esta prescrição (RN06).');
-    loadProntuario(selectedId);
+    try {
+      await api.ajustarMetasNutri(selectedId, {
+        metaKcal,
+        metaProteinaG: metaProt,
+        metaCarboG: metaCarb,
+        metaGorduraG: metaGord,
+        observacoesClinicas: obsClinicas,
+      });
+      notify('Metas clínicas salvas! A Mila seguirá rigorosamente esta prescrição.');
+      loadProntuario(selectedId);
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível salvar as metas clínicas.'));
+    }
   };
 
   const handleTravarItem = async (itemId: number) => {
     if (!selectedId) return;
-    await api.alternarTravaNutri(itemId);
-    notify('Status de trava clínica da refeição atualizado (RN06).');
-    loadProntuario(selectedId);
+    try {
+      await api.alternarTravaNutri(itemId);
+      notify('Status da refeição atualizado na prescrição.');
+      loadProntuario(selectedId);
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível atualizar a trava da refeição.'));
+    }
   };
 
   const handleAprovarCardapio = async () => {
     if (!selectedId || !prontuario?.cardapio) return;
-    await api.aprovarCardapio(prontuario.cardapio.id, orientacoes);
-    notify('Cardápio clínico aprovado com sucesso (RF05)!');
-    loadProntuario(selectedId);
+    try {
+      await api.aprovarCardapio(prontuario.cardapio.id, orientacoes);
+      notify('Cardápio clínico aprovado com sucesso!');
+      loadProntuario(selectedId);
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível aprovar o cardápio.'));
+    }
   };
 
   const handleEnviarChat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedId || !msgChat.trim()) return;
-    await api.responderChatNutri(selectedId, msgChat.trim());
-    setMsgChat('');
-    loadProntuario(selectedId);
+    try {
+      await api.responderChatNutri(selectedId, msgChat.trim());
+      setMsgChat('');
+      loadProntuario(selectedId);
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível enviar a mensagem ao paciente.'));
+    }
   };
 
   return (
@@ -109,6 +135,12 @@ export const NutricionistaPage: React.FC = () => {
           <h1 className="text-2xl sm:text-3xl font-extrabold">Acompanhamento de Pacientes</h1>
         </div>
       </div>
+
+      {erro && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-sm font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {erro}
+        </div>
+      )}
 
       {toast && (
         <div role="status" className="p-3.5 rounded-xl bg-[#E8F5E9] dark:bg-[#143628] text-[#1B5E20] dark:text-emerald-200 text-sm font-semibold flex items-center gap-2">
@@ -158,7 +190,7 @@ export const NutricionistaPage: React.FC = () => {
                   </p>
                 </div>
                 <span className="text-xs font-bold text-[#2E7D32] dark:text-emerald-400">
-                  Soberania Clínica (RN06)
+                  Prescrição Clínica Prioritária
                 </span>
               </div>
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Activity, AlertCircle, CheckCircle2, Sparkles } from 'lucide-react';
-import { api, ApiError } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { NivelAtividade, ObjetivoNutricional, SexoBiologico } from '../types';
 
@@ -73,6 +73,18 @@ export const OnboardingPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (pesoKg < 30 || pesoKg > 300) {
+      setError('Informe um peso válido entre 30 kg e 300 kg.');
+      return;
+    }
+    if (alturaCm < 100 || alturaCm > 250) {
+      setError('Informe uma altura válida entre 100 cm e 250 cm.');
+      return;
+    }
+    if (idade < 14 || idade > 110) {
+      setError('Informe uma idade válida entre 14 e 110 anos.');
+      return;
+    }
     setLoading(true);
     try {
       await api.salvarOnboarding({
@@ -88,7 +100,7 @@ export const OnboardingPage: React.FC = () => {
       await refreshUser();
       navigate('/');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Erro ao salvar perfil biométrico.');
+      setError(formatUserError(err, 'Não foi possível salvar seu perfil biométrico. Tente novamente.'));
     } finally {
       setLoading(false);
     }
@@ -102,7 +114,7 @@ export const OnboardingPage: React.FC = () => {
         </span>
         <h1 className="text-2xl sm:text-3xl font-extrabold mt-2">Configure seu perfil nutricional</h1>
         <p className="text-sm text-[#5F6368] dark:text-[#94A3B8] mt-1">
-          Calculamos automaticamente sua TMB, GET e metas de macros, além de bloquear alergênicos em todas as recomendações da IA (RN02).
+          Calculamos automaticamente sua TMB, gasto calórico e metas de macronutrientes, além de bloquear ingredientes alergênicos em todas as recomendações da Mila.
         </p>
       </div>
 
@@ -238,10 +250,10 @@ export const OnboardingPage: React.FC = () => {
 
         <fieldset>
           <legend className="text-sm font-semibold mb-1">
-            Alergias severas (bloqueio estrito automático pela IA — RN02)
+            Alergias alimentares (bloqueio automático)
           </legend>
           <p className="text-xs text-[#5F6368] dark:text-[#94A3B8] mb-2">
-            Pratos contendo qualquer item marcado abaixo nunca serão sugeridos pela IA.
+            Pratos contendo qualquer item marcado abaixo nunca serão incluídos no seu cardápio nem sugeridos pela Mila.
           </p>
           <div className="flex flex-wrap gap-2">
             {ALERGIAS_OPCOES.map((opt) => {

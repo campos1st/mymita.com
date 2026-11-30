@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Lock, Mail } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../contexts/AuthContext';
-import { ApiError } from '../services/api';
+import { formatUserError } from '../services/api';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -16,8 +16,12 @@ export const LoginPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!email.includes('@')) {
-      setError('Por favor, insira um e-mail válido no formato nome@dominio.com');
+    if (!email.trim() || !email.includes('@')) {
+      setError('Por favor, insira um e-mail válido no formato nome@dominio.com.');
+      return;
+    }
+    if (!senha || senha.length < 6) {
+      setError('Informe sua senha (mínimo de 6 caracteres).');
       return;
     }
     setLoading(true);
@@ -28,7 +32,7 @@ export const LoginPage: React.FC = () => {
       else if (!user.onboardingConcluido) navigate('/onboarding');
       else navigate('/');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Falha ao autenticar.');
+      setError(formatUserError(err, 'Não foi possível entrar. Verifique e-mail e senha.'));
     } finally {
       setLoading(false);
     }

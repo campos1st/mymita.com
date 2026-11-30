@@ -201,7 +201,7 @@ export default async function handler(req: any, res: any) {
     });
 
     if (!faixaAtendida) {
-      return res.status(422).json({ error: 'CEP fora da área de cobertura logística (RN05).' });
+      return res.status(422).json({ error: 'Este CEP ainda está fora da nossa área de entrega.' });
     }
 
     const { data: usuarioRow } = await sb

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
-  Bot,
   CheckCheck,
   Clock,
   Leaf,
@@ -11,7 +11,7 @@ import {
   Stethoscope,
   Utensils,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { MealDetailModal } from '../components/MealDetailModal';
@@ -34,13 +34,14 @@ export const ChatPage: React.FC = () => {
   const [enviando, setEnviando] = useState(false);
   const [showQuick, setShowQuick] = useState(false);
   const [selectedMarmita, setSelectedMarmita] = useState<Marmita | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     api
       .listarMensagensChat()
       .then(setMensagens)
-      .catch(() => {});
+      .catch((err) => setErro(formatUserError(err, 'Não foi possível carregar o histórico de mensagens.')));
   }, []);
 
   useEffect(() => {
@@ -52,6 +53,7 @@ export const ChatPage: React.FC = () => {
     if (!msg || enviando) return;
     setTexto('');
     setShowQuick(false);
+    setErro(null);
     setEnviando(true);
     try {
       if (modo === 'IA') {
@@ -61,6 +63,8 @@ export const ChatPage: React.FC = () => {
         const nova = await api.enviarMensagemNutri(msg);
         setMensagens((prev) => [...prev, nova]);
       }
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível enviar sua mensagem agora. Tente novamente.'));
     } finally {
       setEnviando(false);
     }
@@ -127,6 +131,13 @@ export const ChatPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {erro && (
+        <div role="alert" className="mx-4 mt-3 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{erro}</span>
+        </div>
+      )}
 
       {/* Área de mensagens com aria-live para acessibilidade */}
       <div

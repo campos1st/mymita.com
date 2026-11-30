@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   ChefHat,
   MapPin,
@@ -7,7 +8,7 @@ import {
   Trash2,
   UtensilsCrossed,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import type { FaixaCep, Marmita, RelatorioProducao, StatusEntrega } from '../types';
 
 export const AdminPage: React.FC = () => {
@@ -16,6 +17,7 @@ export const AdminPage: React.FC = () => {
   const [marmitas, setMarmitas] = useState<Marmita[]>([]);
   const [ceps, setCeps] = useState<FaixaCep[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
 
   const [novaMarmita, setNovaMarmita] = useState({
     nome: '',
@@ -40,19 +42,24 @@ export const AdminPage: React.FC = () => {
   });
 
   const notify = (m: string) => {
+    setErro(null);
     setToast(m);
     setTimeout(() => setToast(null), 3000);
   };
 
   const loadAll = async () => {
-    const [prod, m, c] = await Promise.all([
-      api.adminRelatorioProducao(),
-      api.adminListarMarmitas(),
-      api.adminListarCeps(),
-    ]);
-    setProducao(prod);
-    setMarmitas(m);
-    setCeps(c);
+    try {
+      const [prod, m, c] = await Promise.all([
+        api.adminRelatorioProducao(),
+        api.adminListarMarmitas(),
+        api.adminListarCeps(),
+      ]);
+      setProducao(prod);
+      setMarmitas(m);
+      setCeps(c);
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível carregar os dados do painel.'));
+    }
   };
 
   useEffect(() => {
@@ -60,29 +67,41 @@ export const AdminPage: React.FC = () => {
   }, []);
 
   const handleStatus = async (pedidoId: number, statusEntrega: StatusEntrega) => {
-    await api.adminAtualizarStatusPedido(pedidoId, statusEntrega);
-    notify(`Status do pedido #${pedidoId} atualizado para ${statusEntrega.replace(/_/g, ' ')}.`);
-    loadAll();
+    try {
+      await api.adminAtualizarStatusPedido(pedidoId, statusEntrega);
+      notify(`Status do pedido #${pedidoId} atualizado para ${statusEntrega.replace(/_/g, ' ')}.`);
+      loadAll();
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível atualizar o status do pedido.'));
+    }
   };
 
   const handleCriarMarmita = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.adminCriarMarmita({
-      ...novaMarmita,
-      altText: novaMarmita.altText || `Foto da marmita ${novaMarmita.nome}`,
-      alergenos: [],
-    });
-    setNovaMarmita({ ...novaMarmita, nome: '', descricao: '', altText: '', ingredientes: '' });
-    notify('Nova marmita cadastrada no catálogo!');
-    loadAll();
+    try {
+      await api.adminCriarMarmita({
+        ...novaMarmita,
+        altText: novaMarmita.altText || `Foto da marmita ${novaMarmita.nome}`,
+        alergenos: [],
+      });
+      setNovaMarmita({ ...novaMarmita, nome: '', descricao: '', altText: '', ingredientes: '' });
+      notify('Nova marmita cadastrada no catálogo!');
+      loadAll();
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível cadastrar a marmita.'));
+    }
   };
 
   const handleCriarCep = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.adminCriarCep(novoCep);
-    setNovoCep({ cepInicio: '', cepFim: '', regiao: '', taxaEntrega: 0 });
-    notify('Faixa de CEP adicionada à malha de cobertura (RN05)!');
-    loadAll();
+    try {
+      await api.adminCriarCep(novoCep);
+      setNovoCep({ cepInicio: '', cepFim: '', regiao: '', taxaEntrega: 0 });
+      notify('Faixa de CEP adicionada à área de entrega!');
+      loadAll();
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível adicionar a faixa de CEP.'));
+    }
   };
 
   return (
@@ -96,9 +115,9 @@ export const AdminPage: React.FC = () => {
 
       <div className="flex flex-wrap gap-2">
         {[
-          { key: 'PRODUCAO', label: 'Fila de Produção (RN03)', icon: ChefHat },
+          { key: 'PRODUCAO', label: 'Fila de Produção', icon: ChefHat },
           { key: 'MARMITAS', label: 'Catálogo de Marmitas', icon: UtensilsCrossed },
-          { key: 'CEPS', label: 'Malha de CEPs (RN05)', icon: MapPin },
+          { key: 'CEPS', label: 'Áreas de Entrega (CEPs)', icon: MapPin },
         ].map((t) => {
           const Icon = t.icon;
           const active = tab === t.key;
@@ -120,6 +139,12 @@ export const AdminPage: React.FC = () => {
         })}
       </div>
 
+      {erro && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-sm font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {erro}
+        </div>
+      )}
+
       {toast && (
         <div role="status" className="p-3.5 rounded-xl bg-[#E8F5E9] dark:bg-[#143628] text-[#1B5E20] dark:text-emerald-200 text-sm font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4" /> {toast}
@@ -130,7 +155,7 @@ export const AdminPage: React.FC = () => {
         <div className="space-y-6">
           <div className="grid sm:grid-cols-3 gap-4">
             <div className="mymita-card p-5">
-              <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">Pedidos Confirmados (RN03)</p>
+              <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">Pedidos Confirmados</p>
               <p className="text-3xl font-extrabold mt-1">{producao.totalPedidosConfirmados}</p>
             </div>
             <div className="mymita-card p-5">
@@ -204,7 +229,7 @@ export const AdminPage: React.FC = () => {
             <input type="text" required placeholder="Nome do prato" value={novaMarmita.nome} onChange={(e) => setNovaMarmita({ ...novaMarmita, nome: e.target.value })} className="mymita-input" />
             <input type="text" required placeholder="Descrição breve" value={novaMarmita.descricao} onChange={(e) => setNovaMarmita({ ...novaMarmita, descricao: e.target.value })} className="mymita-input" />
             <input type="text" required placeholder="Ingredientes" value={novaMarmita.ingredientes} onChange={(e) => setNovaMarmita({ ...novaMarmita, ingredientes: e.target.value })} className="mymita-input" />
-            <input type="text" placeholder="Texto alternativo (alt WCAG)" value={novaMarmita.altText} onChange={(e) => setNovaMarmita({ ...novaMarmita, altText: e.target.value })} className="mymita-input" />
+            <input type="text" placeholder="Descrição da imagem para acessibilidade" value={novaMarmita.altText} onChange={(e) => setNovaMarmita({ ...novaMarmita, altText: e.target.value })} className="mymita-input" />
             <div className="grid grid-cols-2 gap-2">
               <select value={novaMarmita.categoria} onChange={(e) => setNovaMarmita({ ...novaMarmita, categoria: e.target.value })} className="mymita-input">
                 <option value="FIT">FIT</option>
@@ -260,7 +285,7 @@ export const AdminPage: React.FC = () => {
       {tab === 'CEPS' && (
         <div className="grid lg:grid-cols-12 gap-6">
           <form onSubmit={handleCriarCep} className="lg:col-span-5 mymita-card p-5 space-y-3 h-fit">
-            <h2 className="font-bold text-base">Nova Faixa de Cobertura (RN05)</h2>
+            <h2 className="font-bold text-base">Nova Faixa de Cobertura</h2>
             <input type="text" required placeholder="CEP início (8 dígitos)" value={novoCep.cepInicio} onChange={(e) => setNovoCep({ ...novoCep, cepInicio: e.target.value })} className="mymita-input" />
             <input type="text" required placeholder="CEP fim (8 dígitos)" value={novoCep.cepFim} onChange={(e) => setNovoCep({ ...novoCep, cepFim: e.target.value })} className="mymita-input" />
             <input type="text" required placeholder="Região (ex: Curitiba - PR)" value={novoCep.regiao} onChange={(e) => setNovoCep({ ...novoCep, regiao: e.target.value })} className="mymita-input" />

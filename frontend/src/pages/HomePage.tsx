@@ -20,7 +20,7 @@ import {
   Utensils,
   UtensilsCrossed,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { MealDetailModal } from '../components/MealDetailModal';
@@ -70,6 +70,7 @@ export const HomePage: React.FC = () => {
   const [publicPlanos, setPublicPlanos] = useState<Plano[]>([]);
   const [selectedMarmita, setSelectedMarmita] = useState<Marmita | null>(null);
   const [loadingDash, setLoadingDash] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (user?.role === 'NUTRICIONISTA') {
@@ -106,7 +107,7 @@ export const HomePage: React.FC = () => {
             setCardapio(null);
           }
         })
-        .catch(() => {})
+        .catch((err) => setLoadError(formatUserError(err, 'Não foi possível carregar seu painel agora.')))
         .finally(() => setLoadingDash(false));
     } else {
       Promise.all([api.listarMarmitas(), api.listarPlanos()])
@@ -114,7 +115,7 @@ export const HomePage: React.FC = () => {
           setPublicMarmitas(m.slice(0, 4));
           setPublicPlanos(pl.slice(0, 3));
         })
-        .catch(() => {});
+        .catch((err) => setLoadError(formatUserError(err, 'Não foi possível carregar o catálogo.')));
     }
   }, [user, navigate]);
 
@@ -153,7 +154,7 @@ export const HomePage: React.FC = () => {
               </div>
               <div className="flex flex-wrap gap-4 pt-2 text-xs text-[#5F6368] dark:text-[#94A3B8]">
                 <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Bloqueio estrito de alergênicos (RN02)
+                  <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Bloqueio automático de alergênicos
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-[#2E7D32]" /> Pagamento seguro via Mercado Pago
@@ -271,6 +272,20 @@ export const HomePage: React.FC = () => {
     );
   }
 
+  if (loadError) {
+    return (
+      <div role="alert" className="max-w-lg mx-auto py-10">
+        <div className="mymita-card p-6 text-center space-y-3 border-l-4 border-l-[#E53935]">
+          <p className="font-bold text-base">Não foi possível carregar os dados</p>
+          <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">{loadError}</p>
+          <button type="button" onClick={() => window.location.reload()} className="mymita-btn-primary text-sm">
+            Tentar novamente
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const assinaturaAtiva = assinaturas.find((a) => a.status === 'ATIVA');
 
   // === ESTADO SEM ASSINATURA ATIVA (RN03 — Etapa 3 da Jornada: Assinar Plano) ===
@@ -345,7 +360,7 @@ export const HomePage: React.FC = () => {
                   Você tem {pedidosPendentes.length} pagamento(s) aguardando confirmação no Mercado Pago
                 </p>
                 <p className="text-xs text-amber-800 dark:text-amber-300/80">
-                  Assim que o pagamento for confirmado, sua assinatura e cardápio semanal serão liberados automaticamente (RN03).
+                  Assim que o pagamento for confirmado, sua assinatura e cardápio semanal serão liberados automaticamente.
                 </p>
               </div>
             </div>

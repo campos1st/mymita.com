@@ -7,7 +7,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import type { MensagemChat } from '../types';
@@ -29,6 +29,7 @@ export const MilaAssistantWidget: React.FC = () => {
   const [mensagens, setMensagens] = useState<MensagemChat[]>([]);
   const [texto, setTexto] = useState('');
   const [pensando, setPensando] = useState(false);
+  const [erroChat, setErroChat] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   // Não exibe o widget flutuante quando já estamos na tela cheia da Mila (/chat) ou em login/cadastro
@@ -47,10 +48,11 @@ export const MilaAssistantWidget: React.FC = () => {
 
   useEffect(() => {
     if (open && user?.role === 'CLIENTE') {
+      setErroChat(null);
       api
         .listarMensagensChat()
         .then(setMensagens)
-        .catch(() => {});
+        .catch((err) => setErroChat(formatUserError(err, 'Não foi possível carregar suas mensagens.')));
     }
   }, [open, user]);
 
@@ -65,10 +67,13 @@ export const MilaAssistantWidget: React.FC = () => {
     const msg = texto.trim();
     if (!msg || pensando || !user) return;
     setTexto('');
+    setErroChat(null);
     setPensando(true);
     try {
       const novas = await api.enviarMensagemIa(msg);
       setMensagens((prev) => [...prev, ...novas]);
+    } catch (err) {
+      setErroChat(formatUserError(err, 'A Mila não conseguiu responder agora. Tente novamente.'));
     } finally {
       setPensando(false);
     }
@@ -208,6 +213,15 @@ export const MilaAssistantWidget: React.FC = () => {
                     </div>
                   );
                 })}
+
+                {erroChat && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-300"
+                  >
+                    {erroChat}
+                  </div>
+                )}
 
                 {pensando && (
                   <div className="flex items-center gap-2 text-xs text-[#2E7D32] dark:text-emerald-400">

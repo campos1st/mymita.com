@@ -15,7 +15,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { api, ApiError } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useCart } from '../contexts/CartContext';
 import type { CardapioItem, CardapioPlanejado, DiaSemana, Marmita } from '../types';
 
@@ -54,7 +54,7 @@ export const PlanoPage: React.FC = () => {
         setCardapio(null);
       }
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao carregar plano.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível carregar seu plano alimentar.') });
     }
   };
 
@@ -70,10 +70,10 @@ export const PlanoPage: React.FC = () => {
       setCardapio(novo);
       setFeedback({
         type: 'ok',
-        msg: 'Cardápio regenerado pela IA respeitando suas alergias (RN02) e refeições travadas pelo nutricionista (RN06)!',
+        msg: 'Cardápio otimizado pela Mila respeitando suas alergias e as refeições definidas pelo seu nutricionista!',
       });
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Erro ao gerar cardápio.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível otimizar seu cardápio agora.') });
     } finally {
       setLoadingIa(false);
     }
@@ -88,7 +88,7 @@ export const PlanoPage: React.FC = () => {
       setSwapTarget(null);
       setFeedback({ type: 'ok', msg: 'Refeição substituída e macros recalculados em tempo real!' });
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof ApiError ? err.message : 'Não foi possível trocar a refeição.' });
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível trocar a refeição.') });
       setSwapTarget(null);
     }
   };
@@ -97,7 +97,9 @@ export const PlanoPage: React.FC = () => {
     try {
       const atualizado = await api.alternarConsumido(itemId);
       setCardapio(atualizado);
-    } catch {}
+    } catch (err) {
+      setFeedback({ type: 'err', msg: formatUserError(err, 'Não foi possível atualizar o status da refeição.') });
+    }
   };
 
   const handleAdicionarDiaAoCarrinho = () => {
@@ -129,7 +131,7 @@ export const PlanoPage: React.FC = () => {
           />
           <div className="space-y-2">
             <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-[#E53935]/10 text-[#E53935]">
-              Assinatura necessária (RN03)
+              Assinatura necessária
             </span>
             <h1 className="text-2xl font-extrabold">Seu plano alimentar ainda não está ativo</h1>
             <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
@@ -295,7 +297,7 @@ export const PlanoPage: React.FC = () => {
                   </span>
                   {item.travadoNutri && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                      <Lock className="w-3 h-3" /> Travado pelo Nutri (RN06)
+                      <Lock className="w-3 h-3" /> Definido pelo Nutricionista
                     </span>
                   )}
                 </div>
@@ -331,7 +333,7 @@ export const PlanoPage: React.FC = () => {
                   onClick={() => setSwapTarget(item)}
                   title={
                     item.travadoNutri
-                      ? 'Refeição travada na prescrição nutricional (RN06)'
+                      ? 'Refeição definida na prescrição do seu nutricionista'
                       : 'Trocar prato com recálculo instantâneo de macros'
                   }
                   className="min-h-[38px] px-3 rounded-xl text-xs font-semibold bg-[#F5F5F5] dark:bg-[#171D23] border border-[#DCE1E7] dark:border-[#26323D] hover:border-[#E53935] disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
@@ -382,7 +384,7 @@ export const PlanoPage: React.FC = () => {
                   Trocar {swapTarget.tipoLabel}
                 </h2>
                 <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
-                  Exibindo apenas opções 100% seguras para suas restrições e alergias (RN02)
+                  Exibindo apenas opções seguras para suas restrições e alergias
                 </p>
               </div>
               <button

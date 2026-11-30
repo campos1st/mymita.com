@@ -15,7 +15,7 @@ import {
   ShoppingCart,
   Trash2,
 } from 'lucide-react';
-import { api, ApiError } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useCart } from '../contexts/CartContext';
 import type { CepCobertura, Endereco, MercadoPagoCheckoutResponse } from '../types';
 
@@ -85,13 +85,25 @@ export const CarrinhoPage: React.FC = () => {
 
   const handleValidarCep = async () => {
     setError(null);
-    const res = await api.validarCep(cepCheck);
-    setCobertura(res);
+    if (!cepCheck.trim()) {
+      setError('Digite um CEP para verificar a disponibilidade de entrega.');
+      return;
+    }
+    try {
+      const res = await api.validarCep(cepCheck);
+      setCobertura(res);
+    } catch (err) {
+      setError(formatUserError(err, 'Não foi possível validar o CEP informado.'));
+    }
   };
 
   const handleCriarEndereco = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!novoEnd.cep.trim() || !novoEnd.logradouro.trim() || !novoEnd.numero.trim() || !novoEnd.bairro.trim() || !novoEnd.cidade.trim() || !novoEnd.uf.trim()) {
+      setError('Preencha todos os campos do endereço (CEP, rua, número, bairro, cidade e UF).');
+      return;
+    }
     try {
       const criado = await api.criarEndereco(novoEnd);
       setEnderecos((prev) => [...prev, criado]);
@@ -101,7 +113,7 @@ export const CarrinhoPage: React.FC = () => {
       setCobertura(cob);
       setShowNovoEndereco(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Erro ao salvar endereço.');
+      setError(formatUserError(err, 'Não foi possível salvar o endereço. Confira os dados e o CEP.'));
     }
   };
 
@@ -112,7 +124,11 @@ export const CarrinhoPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     if (!enderecoId) {
-      setError('Cadastre e selecione um endereço de entrega atendido (RN05) antes de pagar.');
+      setError('Cadastre e selecione um endereço de entrega válido antes de continuar.');
+      return;
+    }
+    if (!dataEntrega) {
+      setError('Escolha uma data para a entrega das suas marmitas.');
       return;
     }
     setLoading(true);
@@ -129,7 +145,7 @@ export const CarrinhoPage: React.FC = () => {
       setMpSession(resp);
       setStep('PAGAMENTO_MP');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Erro ao iniciar pagamento no Mercado Pago.');
+      setError(formatUserError(err, 'Não foi possível iniciar o pagamento no Mercado Pago. Tente novamente.'));
     } finally {
       setLoading(false);
     }
@@ -145,10 +161,10 @@ export const CarrinhoPage: React.FC = () => {
         clearCart();
         setStep('SUCESSO');
       } else {
-        setError(`Status atual no Mercado Pago: ${st.mpStatus}. Assim que o pagamento for compensado, clique novamente.`);
+        setError('Pagamento ainda pendente de compensação. Assim que concluir, clique novamente para verificar.');
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Não foi possível consultar o status agora.');
+      setError(formatUserError(err, 'Não foi possível consultar o status do pagamento agora.'));
     } finally {
       setCheckingMp(false);
     }
@@ -165,7 +181,7 @@ export const CarrinhoPage: React.FC = () => {
         setStep('SUCESSO');
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Erro ao simular aprovação.');
+      setError(formatUserError(err, 'Não foi possível concluir a confirmação de teste.'));
     } finally {
       setCheckingMp(false);
     }
@@ -190,7 +206,7 @@ export const CarrinhoPage: React.FC = () => {
             Pagamento confirmado! Pedido #{mpSession?.pedidoId}
           </h1>
           <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
-            Sua assinatura está <strong>ATIVA</strong>, seu pedido foi liberado para a cozinha (RN03) e a <strong>Mila</strong> já preparou seu cardápio semanal personalizado!
+            Sua assinatura está <strong>ATIVA</strong>, seu pedido já foi encaminhado para a cozinha e a <strong>Mila</strong> liberou seu cardápio semanal personalizado!
           </p>
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
             <button type="button" onClick={() => navigate('/plano')} className="mymita-btn-green flex-1">
@@ -217,7 +233,7 @@ export const CarrinhoPage: React.FC = () => {
             {mpSession.formaPagamento === 'PIX' ? 'Pague com PIX para ativar' : 'Concluir no Mercado Pago'}
           </h1>
           <p className="text-sm text-[#5F6368] dark:text-[#94A3B8]">
-            Valor total: <strong className="text-[#202124] dark:text-white">R$ {Number(mpSession.valorTotal).toFixed(2).replace('.', ',')}</strong> • Status: <strong className="text-amber-600 dark:text-amber-400">Aguardando pagamento (RN03)</strong>
+            Valor total: <strong className="text-[#202124] dark:text-white">R$ {Number(mpSession.valorTotal).toFixed(2).replace('.', ',')}</strong> • Status: <strong className="text-amber-600 dark:text-amber-400">Aguardando pagamento</strong>
           </p>
 
           {error && (
@@ -272,7 +288,7 @@ export const CarrinhoPage: React.FC = () => {
           {mpSession.initPoint && !mpSession.pixQrCodeBase64 && (
             <div className="space-y-3">
               <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
-                Você será levado ao ambiente seguro PCI-DSS do <strong>Mercado Pago</strong> para concluir com Cartão de Crédito, Débito ou PIX.
+                Você será levado ao ambiente seguro do <strong>Mercado Pago</strong> para concluir com Cartão de Crédito, Débito ou PIX.
               </p>
               <a
                 href={mpSession.initPoint}
@@ -335,7 +351,7 @@ export const CarrinhoPage: React.FC = () => {
           <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
             {step === 'CARRINHO'
               ? 'Revise seu plano ou marmitas antes de agendar a entrega.'
-              : 'Endereço (RN05), agendamento e pagamento seguro via Mercado Pago.'}
+              : 'Endereço, agendamento e pagamento seguro via Mercado Pago.'}
           </p>
         </div>
         <span className="text-sm font-semibold text-[#5F6368] dark:text-[#94A3B8]">
@@ -426,7 +442,7 @@ export const CarrinhoPage: React.FC = () => {
 
           <div className="mymita-card p-4 space-y-3">
             <label htmlFor="cep-check" className="flex items-center gap-2 text-sm font-bold">
-              <MapPin className="w-4 h-4 text-[#E53935]" /> Calcular frete e área de cobertura (RN05)
+              <MapPin className="w-4 h-4 text-[#E53935]" /> Calcular frete e área de entrega
             </label>
             <div className="flex gap-2">
               <input id="cep-check" type="text" value={cepCheck} onChange={(e) => setCepCheck(e.target.value)} placeholder="Ex: 72445-020" className="mymita-input flex-1" />
@@ -501,7 +517,7 @@ export const CarrinhoPage: React.FC = () => {
                   <input type="text" maxLength={2} placeholder="UF" value={novoEnd.uf} onChange={(e) => setNovoEnd({ ...novoEnd, uf: e.target.value })} className="mymita-input" />
                 </div>
                 <button type="button" onClick={handleCriarEndereco} className="mymita-btn-green text-sm">
-                  Salvar endereço (valida cobertura RN05)
+                  Salvar endereço
                 </button>
               </div>
             )}
@@ -558,7 +574,7 @@ export const CarrinhoPage: React.FC = () => {
               </button>
             </div>
             <p className="text-xs text-[#5F6368] dark:text-[#94A3B8]">
-              Processamento 100% seguro pela API oficial do <strong>Mercado Pago</strong> (PCI-DSS). Nenhum dado de cartão é armazenado no MYMita.
+              Pagamento processado com segurança pelo <strong>Mercado Pago</strong>. Seus dados de cartão nunca são armazenados no MYMita.
             </p>
           </div>
 

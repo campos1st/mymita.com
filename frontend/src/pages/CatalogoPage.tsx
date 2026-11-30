@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   CheckCircle2,
   Flame,
   Search,
@@ -9,7 +10,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { MealDetailModal } from '../components/MealDetailModal';
@@ -37,8 +38,10 @@ export const CatalogoPage: React.FC = () => {
   const [filtrarAlergenos, setFiltrarAlergenos] = useState(Boolean(user));
   const [selectedMarmita, setSelectedMarmita] = useState<Marmita | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
+    setErro(null);
     api
       .listarMarmitas({
         categoria: categoria || undefined,
@@ -47,11 +50,14 @@ export const CatalogoPage: React.FC = () => {
         filtrarAlergenos: Boolean(user) && filtrarAlergenos,
       })
       .then(setMarmitas)
-      .catch(() => {});
+      .catch((err) => setErro(formatUserError(err, 'Não foi possível carregar as marmitas.')));
   }, [categoria, busca, kcalMax, filtrarAlergenos, user]);
 
   useEffect(() => {
-    api.listarPlanos().then(setPlanos).catch(() => {});
+    api
+      .listarPlanos()
+      .then(setPlanos)
+      .catch((err) => setErro(formatUserError(err, 'Não foi possível carregar os planos.')));
   }, []);
 
   const handleAdd = (m: Marmita) => {
@@ -98,6 +104,13 @@ export const CatalogoPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {erro && (
+        <div role="alert" className="flex items-center gap-2 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
+          <AlertCircle className="w-5 h-5 shrink-0" />
+          <span>{erro}</span>
+        </div>
+      )}
 
       {toast && (
         <div
@@ -176,7 +189,7 @@ export const CatalogoPage: React.FC = () => {
                     className="w-4 h-4 accent-[#2E7D32]"
                   />
                   <ShieldCheck className="w-4 h-4" />
-                  Ocultar alergênicos do meu perfil (RN02)
+                  Ocultar alergênicos do meu perfil
                 </label>
               )}
             </div>

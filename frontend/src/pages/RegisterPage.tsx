@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../contexts/AuthContext';
-import { ApiError } from '../services/api';
+import { ApiError, formatUserError } from '../services/api';
 import type { Role } from '../types';
 
 export const RegisterPage: React.FC = () => {
@@ -26,6 +26,22 @@ export const RegisterPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    if (!nome.trim() || nome.trim().length < 3) {
+      setError('Informe seu nome completo.');
+      return;
+    }
+    if (!email.trim() || !email.includes('@')) {
+      setError('Por favor, insira um e-mail válido no formato nome@dominio.com.');
+      return;
+    }
+    if (!senha || senha.length < 6) {
+      setError('Crie uma senha com pelo menos 6 caracteres.');
+      return;
+    }
+    if (role === 'NUTRICIONISTA' && !crn.trim()) {
+      setError('Informe seu registro profissional (CRN) para cadastro como nutricionista.');
+      return;
+    }
     if (!consentimentoLgpd) {
       setError('Você precisa aceitar o Termo de Consentimento da LGPD para criar sua conta.');
       return;
@@ -48,7 +64,7 @@ export const RegisterPage: React.FC = () => {
       if (err instanceof ApiError && err.code === 'EMAIL_CONFIRMATION_REQUIRED') {
         setSuccessMsg(err.message);
       } else {
-        setError(err instanceof ApiError ? err.message : 'Erro ao criar conta.');
+        setError(formatUserError(err, 'Não foi possível criar sua conta. Tente novamente.'));
       }
     } finally {
       setLoading(false);

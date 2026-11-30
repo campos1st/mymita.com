@@ -40,6 +40,44 @@ export class ApiError extends Error {
   }
 }
 
+export function formatUserError(err: unknown, fallback = 'Ocorreu um erro inesperado. Tente novamente.'): string {
+  if (err instanceof ApiError && err.message) {
+    return err.message;
+  }
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const lower = raw.toLowerCase();
+
+  if (!raw) return fallback;
+  if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('load failed')) {
+    return 'Não foi possível conectar ao servidor. Verifique sua conexão com a internet e tente novamente.';
+  }
+  if (lower.includes('invalid login credentials')) {
+    return 'E-mail ou senha incorretos. Confira seus dados e tente novamente.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Seu e-mail ainda não foi confirmado. Verifique sua caixa de entrada e clique no link de confirmação.';
+  }
+  if (lower.includes('user already registered') || lower.includes('already exists')) {
+    return 'Já existe uma conta cadastrada com este e-mail. Tente fazer login.';
+  }
+  if (lower.includes('password should be at least') || lower.includes('weak password')) {
+    return 'A senha deve ter no mínimo 6 caracteres.';
+  }
+  if (lower.includes('jwt') || lower.includes('not authenticated') || lower.includes('session')) {
+    return 'Sua sessão expirou. Faça login novamente para continuar.';
+  }
+  if (lower.includes('row-level security') || lower.includes('permission denied')) {
+    return 'Você não tem permissão para realizar esta ação.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente.';
+  }
+  if (lower.includes('authorization value not present') || lower.includes('invalid_token')) {
+    return 'O serviço de pagamento está temporariamente indisponível. Tente novamente em instantes.';
+  }
+  return raw;
+}
+
 const TIPO_LABEL: Record<TipoRefeicao, string> = {
   CAFE_MANHA: 'Café da manhã',
   LANCHE_MANHA: 'Lanche da manhã',
@@ -711,9 +749,9 @@ export const api = {
     const ativa = await api.possuiAssinaturaAtiva();
     if (!ativa) {
       throw new ApiError(
-        'Assine um plano semanal ou mensal para liberar a geração do seu cardápio personalizado (RN03).',
+        'Assine um plano semanal ou mensal para liberar a geração do seu cardápio personalizado.',
         402,
-        'RN03_SUBSCRIPTION_REQUIRED'
+        'SUBSCRIPTION_REQUIRED'
       );
     }
     const perfil = await api.getPerfil();
@@ -810,9 +848,9 @@ export const api = {
 
     if (usuario.role === 'CLIENTE' && item.travado_nutri) {
       throw new ApiError(
-        'Esta refeição foi travada na prescrição do seu nutricionista (RN06).',
+        'Esta refeição foi definida na prescrição do seu nutricionista e não pode ser alterada diretamente. Converse pelo chat para solicitar ajuste.',
         422,
-        'RN06_LOCKED_BY_NUTRI'
+        'LOCKED_BY_NUTRI'
       );
     }
 
@@ -825,7 +863,11 @@ export const api = {
 
     const perfil = await api.getPerfil();
     if (!marmitaSeguraParaPerfil(mapMarmita(novaMarmitaRow), perfil)) {
-      throw new ApiError('Esta marmita contém alergênicos cadastrados no seu perfil (RN02).', 422, 'RN02_ALLERGEN_BLOCKED');
+      throw new ApiError(
+        'Esta marmita contém ingredientes incompatíveis com as alergias ou restrições do seu perfil.',
+        422,
+        'ALLERGEN_BLOCKED'
+      );
     }
 
     const { error } = await supabase
@@ -1288,9 +1330,9 @@ export const api = {
     if (!p) throw new ApiError('Pedido não encontrado.', 404);
     if (!dentroDaJanela24h(p.data_entrega, p.janela_horario)) {
       throw new ApiError(
-        'O cancelamento só pode ser realizado com no mínimo 24 horas de antecedência da entrega (RN01).',
+        'O cancelamento só pode ser realizado com no mínimo 24 horas de antecedência da entrega.',
         422,
-        'RN01_24H_WINDOW'
+        'CANCEL_WINDOW_24H'
       );
     }
 
