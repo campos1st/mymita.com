@@ -3,6 +3,20 @@ import { createClient } from '@supabase/supabase-js';
 const DEFAULT_SUPABASE_URL = 'https://bppbyymrgzlrdzsqltma.supabase.co';
 const DEFAULT_SUPABASE_KEY = 'sb_publishable_g9ruJLtA1z7-iNmDmJdmHQ_k_qyuoAb';
 
+function normalizeMpToken(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^MERCADOPAGO_ACCESS_TOKEN\s*=\s*/i, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/\s+/g, '');
+}
+
+function isLikelyPublicKey(token: string): boolean {
+  // Public Key do MP tem formato APP_USR-uuid (36 chars) ou TEST-uuid; Access Token tem números e blocos maiores
+  return /^(APP_USR|TEST)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token);
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -28,7 +42,14 @@ export default async function handler(req: any, res: any) {
       process.env.SUPABASE_ANON_KEY ||
       DEFAULT_SUPABASE_KEY
     ).trim();
-    const mpToken = (process.env.MERCADOPAGO_ACCESS_TOKEN || '').trim();
+    const mpToken = normalizeMpToken(process.env.MERCADOPAGO_ACCESS_TOKEN);
+
+    if (mpToken && isLikelyPublicKey(mpToken)) {
+      return res.status(400).json({
+        error:
+          'Você colou a Public Key do Mercado Pago em MERCADOPAGO_ACCESS_TOKEN. Troque pelo Access Token (ele é mais longo, começa com APP_USR- ou TEST- seguido de números) nas Environment Variables da Vercel e faça Redeploy.',
+      });
+    }
 
     // Cliente autenticado com o próprio JWT do usuário (respeita 100% o RLS do Supabase)
     const sb = createClient(supabaseUrl, supabaseKey, {

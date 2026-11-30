@@ -2,6 +2,15 @@ import { createClient } from '@supabase/supabase-js';
 
 const DEFAULT_SUPABASE_URL = 'https://bppbyymrgzlrdzsqltma.supabase.co';
 
+function normalizeMpToken(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^MERCADOPAGO_ACCESS_TOKEN\s*=\s*/i, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/\s+/g, '');
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
@@ -14,7 +23,7 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ received: true, ignored: true });
     }
 
-    const mpToken = (process.env.MERCADOPAGO_ACCESS_TOKEN || '').trim();
+    const mpToken = normalizeMpToken(process.env.MERCADOPAGO_ACCESS_TOKEN);
     const serviceRole = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).trim();
 
