@@ -327,6 +327,8 @@ export default async function handler(req: any, res: any) {
     const payerEmail = usuarioRow?.email || user.email || 'cliente@mymita.com.br';
     const payerFirstName = (usuarioRow?.nome || 'Cliente').split(' ')[0];
 
+    let forceCheckoutPro = false;
+
     // PIX DIRETO NO MERCADO PAGO
     if (formaPagamento === 'PIX') {
       const mpResp = await fetch('https://api.mercadopago.com/v1/payments', {
@@ -347,22 +349,85 @@ export default async function handler(req: any, res: any) {
       });
 
       const mpData = await mpResp.json();
-      if (!mpResp.ok) {
-        return res.status(502).json({
-          error: mpData?.message || 'Erro ao gerar cobrança PIX no Mercado Pago.',
-          details: mpData?.cause || mpData,
+      if (mpResp.ok) {
+        const txData = mpData?.point_of_interaction?.transaction_data || {};
+        await sb
+          .from('pedido')
+          .update({
+            gateway_payment_id: String(mpData.id),
+            pix_qr_code: txData.qr_code || null,
+            pix_qr_code_base64: txData.qr_code_base64 || null,
+            mp_init_point: txData.ticket_url || null,
+            mp_status: mpData.status || 'pending',
+          })
+          .eq('id_pedido', pedido.id_pedido);
+
+        return res.status(200).json({
+          pedidoId: Number(pedido.id_pedido),
+          assinaturaId,
+          valorTotal,
+          formaPagamento: 'PIX',
+          mode: mpToken.startsWith('TEST-') ? 'TEST' : 'PRODUCTION',
+          paymentId: String(mpData.id),
+          mpStatus: mpData.status,
+          pixQrCode: txData.qr_code || null,
+          pixQrCodeBase64: txData.qr_code_base64 || null,
+          ticketUrl: txData.ticket_url || null,
         });
       }
 
-      const txData = mpData?.point_of_interaction?.transaction_data || {};
+      const rawMsg = String(mpData?.message || '').toLowerCase();
+      if (rawMsg.includes('without key enabled') || rawMsg.includes('qr render')) {
+        // Conta MP sem chave PIX cadastrada: faz fallback transparente para o Checkout Pro do Mercado Pago
+        forceCheckoutPro = true;
+      } else {
+        return res.status(502).json({
+          error: 'Não foi possível gerar a cobrança PIX no momento. Tente novamente ou pague com Cartão.',
+          details: mpData?.cause || mpData,
+        });
+      }
+    }
+
+    // CARTÃO / CHECKOUT PRO DO MERCADO PAGO (ou fallback automático quando conta MP ainda não tem chave PIX)
+    if (formaPagamento !== 'PIX' || forceCheckoutPro) {
+      const prefResp = await fetch('https://api.mercadopago.com/checkout/preferences', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          items: mpItems,
+          payer: { email: payerEmail, name: usuarioRow?.nome || payerFirstName },
+          external_reference: String(pedido.id_pedido),
+          notification_url: webhookUrl,
+          back_urls: {
+            success: `${siteOrigin}/mais?pagamento=sucesso&pedido=${pedido.id_pedido}`,
+            pending: `${siteOrigin}/mais?pagamento=pendente&pedido=${pedido.id_pedido}`,
+            failure: `${siteOrigin}/mais?pagamento=falha&pedido=${pedido.id_pedido}`,
+          },
+          auto_return: 'approved',
+        }),
+      });
+
+      const prefData = await prefResp.json();
+      if (!prefResp.ok) {
+        return res.status(502).json({
+          error: 'Não foi possível iniciar o pagamento no Mercado Pago agora. Tente novamente em instantes.',
+          details: prefData?.cause || prefData,
+        });
+      }
+
+      const checkoutUrl = mpToken.startsWith('TEST-')
+        ? prefData.sandbox_init_point || prefData.init_point
+        : prefData.init_point;
+
       await sb
         .from('pedido')
         .update({
-          gateway_payment_id: String(mpData.id),
-          pix_qr_code: txData.qr_code || null,
-          pix_qr_code_base64: txData.qr_code_base64 || null,
-          mp_init_point: txData.ticket_url || null,
-          mp_status: mpData.status || 'pending',
+          mp_preference_id: prefData.id,
+          mp_init_point: checkoutUrl,
+          mp_status: 'pending',
         })
         .eq('id_pedido', pedido.id_pedido);
 
@@ -370,67 +435,12 @@ export default async function handler(req: any, res: any) {
         pedidoId: Number(pedido.id_pedido),
         assinaturaId,
         valorTotal,
-        formaPagamento: 'PIX',
+        formaPagamento: forceCheckoutPro ? 'CHECKOUT_PRO' : formaPagamento,
         mode: mpToken.startsWith('TEST-') ? 'TEST' : 'PRODUCTION',
-        paymentId: String(mpData.id),
-        mpStatus: mpData.status,
-        pixQrCode: txData.qr_code || null,
-        pixQrCodeBase64: txData.qr_code_base64 || null,
-        ticketUrl: txData.ticket_url || null,
+        preferenceId: prefData.id,
+        initPoint: checkoutUrl,
       });
     }
-
-    // CARTÃO / CHECKOUT PRO DO MERCADO PAGO
-    const prefResp = await fetch('https://api.mercadopago.com/checkout/preferences', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${mpToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        items: mpItems,
-        payer: { email: payerEmail, name: usuarioRow?.nome || payerFirstName },
-        external_reference: String(pedido.id_pedido),
-        notification_url: webhookUrl,
-        back_urls: {
-          success: `${siteOrigin}/mais?pagamento=sucesso&pedido=${pedido.id_pedido}`,
-          pending: `${siteOrigin}/mais?pagamento=pendente&pedido=${pedido.id_pedido}`,
-          failure: `${siteOrigin}/mais?pagamento=falha&pedido=${pedido.id_pedido}`,
-        },
-        auto_return: 'approved',
-      }),
-    });
-
-    const prefData = await prefResp.json();
-    if (!prefResp.ok) {
-      return res.status(502).json({
-        error: prefData?.message || 'Erro ao criar Checkout Pro no Mercado Pago.',
-        details: prefData?.cause || prefData,
-      });
-    }
-
-    const checkoutUrl = mpToken.startsWith('TEST-')
-      ? prefData.sandbox_init_point || prefData.init_point
-      : prefData.init_point;
-
-    await sb
-      .from('pedido')
-      .update({
-        mp_preference_id: prefData.id,
-        mp_init_point: checkoutUrl,
-        mp_status: 'pending',
-      })
-      .eq('id_pedido', pedido.id_pedido);
-
-    return res.status(200).json({
-      pedidoId: Number(pedido.id_pedido),
-      assinaturaId,
-      valorTotal,
-      formaPagamento,
-      mode: mpToken.startsWith('TEST-') ? 'TEST' : 'PRODUCTION',
-      preferenceId: prefData.id,
-      initPoint: checkoutUrl,
-    });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Erro interno no checkout Mercado Pago.' });
   }
