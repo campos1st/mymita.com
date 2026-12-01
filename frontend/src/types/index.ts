@@ -135,11 +135,22 @@ export interface CardapioPlanejado {
   macrosSemana: ResumoMacros;
 }
 
+export interface AcaoSugeridaMila {
+  tipo: 'TROCAR_REFEICAO';
+  itemId: number;
+  diaSemana: DiaSemana;
+  tipoRefeicao: TipoRefeicao;
+  tipoLabel: string;
+  novaMarmitaId: number;
+  motivo: string;
+}
+
 export interface MensagemChat {
   id: number;
   remetenteTipo: RemetenteChat;
   conteudo: string;
   marmitaSugerida?: Marmita;
+  acaoSugerida?: AcaoSugeridaMila;
   timestamp: string;
 }
 

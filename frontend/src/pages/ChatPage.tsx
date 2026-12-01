@@ -3,9 +3,11 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCheck,
+  CheckCircle2,
   Clock,
   Leaf,
   Plus,
+  RefreshCw,
   Send,
   ShoppingCart,
   Stethoscope,
@@ -15,13 +17,13 @@ import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { MealDetailModal } from '../components/MealDetailModal';
-import type { Marmita, MensagemChat } from '../types';
+import type { AcaoSugeridaMila, Marmita, MensagemChat } from '../types';
 
 const ATALHOS_RAPIDOS = [
-  'Quero uma opção de almoço com frango e poucas calorias',
-  'Sugira um jantar low carb rico em proteína',
-  'Tem alguma opção vegana para o almoço?',
-  'Sugira um lanche da tarde sem amendoim',
+  'Troque meu almoço de terça por uma opção mais leve e rica em proteína',
+  'Quero uma sugestão de jantar low carb para bater minha meta hoje',
+  'Quanta água devo beber hoje e o que comer no pré-treino?',
+  'Sugira uma opção vegana saborosa para o almoço',
 ];
 
 export const ChatPage: React.FC = () => {
@@ -35,7 +37,25 @@ export const ChatPage: React.FC = () => {
   const [showQuick, setShowQuick] = useState(false);
   const [selectedMarmita, setSelectedMarmita] = useState<Marmita | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [acaoConfirmada, setAcaoConfirmada] = useState<Record<number, string>>({});
+  const [aplicandoId, setAplicandoId] = useState<number | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  const handleAplicarAcao = async (msgId: number, acao: AcaoSugeridaMila) => {
+    setErro(null);
+    setAplicandoId(msgId);
+    try {
+      await api.trocarPrato(acao.itemId, acao.novaMarmitaId);
+      setAcaoConfirmada((prev) => ({
+        ...prev,
+        [msgId]: `${acao.tipoLabel} atualizado no seu plano com recálculo de macros!`,
+      }));
+    } catch (err) {
+      setErro(formatUserError(err, 'Não foi possível aplicar a substituição no seu plano.'));
+    } finally {
+      setAplicandoId(null);
+    }
+  };
 
   useEffect(() => {
     api
@@ -231,6 +251,27 @@ export const ChatPage: React.FC = () => {
                         <ShoppingCart className="w-4 h-4 text-[#E53935]" />
                       </button>
                     </div>
+
+                    {m.acaoSugerida && (
+                      acaoConfirmada[m.id] ? (
+                        <div className="p-2.5 rounded-xl bg-[#E8F5E9] dark:bg-[#143628] text-[#1B5E20] dark:text-emerald-200 text-xs font-semibold flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>{acaoConfirmada[m.id]}</span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={aplicandoId === m.id}
+                          onClick={() => handleAplicarAcao(m.id, m.acaoSugerida!)}
+                          className="mymita-btn-primary w-full text-xs !min-h-[40px]"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${aplicandoId === m.id ? 'animate-spin' : ''}`} />
+                          {aplicandoId === m.id
+                            ? 'Atualizando seu plano...'
+                            : `Aplicar no ${m.acaoSugerida.tipoLabel}`}
+                        </button>
+                      )
+                    )}
                   </article>
                 )}
               </div>

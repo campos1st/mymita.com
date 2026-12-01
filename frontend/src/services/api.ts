@@ -754,6 +754,35 @@ export const api = {
         'SUBSCRIPTION_REQUIRED'
       );
     }
+
+    // Tenta otimização inteligente via /api/mila-chat (Google Gemini no servidor)
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (token) {
+      try {
+        const resp = await fetch('/api/mila-chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'optimize_plan' }),
+        });
+        if (resp.ok) {
+          const { data: updated } = await supabase
+            .from('cardapio_planejado')
+            .select('*')
+            .eq('id_cliente', authUser.id)
+            .order('semana_referencia', { ascending: false })
+            .limit(1)
+            .single();
+          if (updated) return buildCardapioResponse(updated);
+        }
+      } catch {
+        // Segue para fallback local seguro se estiver em Vite dev sem rota serverless
+      }
+    }
+
     const perfil = await api.getPerfil();
     const seguras = await api.listarMarmitas({ filtrarAlergenos: true });
     if (seguras.length === 0) {
@@ -918,6 +947,31 @@ export const api = {
     const authUser = await requireAuthUser();
     const conteudo = sanitize(conteudoBruto);
 
+    // 1. Tenta rota serverless /api/mila-chat (Google Gemini + memória + ações no cardápio)
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (token) {
+      try {
+        const resp = await fetch('/api/mila-chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'chat', conteudo }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data?.mensagens)) {
+            return data.mensagens as MensagemChat[];
+          }
+        }
+      } catch {
+        // Fallback local automático se a rota serverless não estiver disponível localmente
+      }
+    }
+
+    // 2. Fallback local seguro caso rode apenas com Vite local sem serverless
     const { data: msgUser, error: uErr } = await supabase
       .from('mensagem_chat')
       .insert({

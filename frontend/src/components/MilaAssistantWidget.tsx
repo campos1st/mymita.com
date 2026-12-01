@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
+  CheckCircle2,
   Maximize2,
+  RefreshCw,
   Send,
   ShoppingCart,
   Sparkles,
@@ -10,13 +12,33 @@ import {
 import { api, formatUserError } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
-import type { MensagemChat } from '../types';
+import type { AcaoSugeridaMila, MensagemChat } from '../types';
 
-const DICAS_MILA = [
-  'Oi! Eu sou a Mila ✨ Quer uma sugestão pro almoço?',
-  'Posso trocar pratos do seu plano respeitando suas alergias!',
-  'Precisa bater sua meta de proteína hoje? Me chama!',
-];
+function getDicasContextuais(nome?: string, path?: string): string[] {
+  const hora = new Date().getHours();
+  const saudacao =
+    hora < 11
+      ? 'Bom dia! Quer uma ideia proteica pro café da manhã?'
+      : hora < 15
+        ? 'Hora do almoço! Posso sugerir um prato dentro da sua meta?'
+        : hora < 18
+          ? 'Bateu fome no lanche da tarde? Tenho opções leves pra você!'
+          : 'Pensando no jantar? Posso montar uma opção low carb ou fit!';
+
+  const primeiro = nome ? nome.split(' ')[0] : '';
+  if (path === '/plano') {
+    return [
+      `${primeiro ? `${primeiro}, ` : ''}quer que eu troque algum prato da semana pra você?`,
+      saudacao,
+      'Posso sugerir trocas respeitando todas as suas alergias!',
+    ];
+  }
+  return [
+    `Oi${primeiro ? `, ${primeiro}` : ''}! ${saudacao}`,
+    'Me pergunte sobre macros, hidratação ou substituições no plano!',
+    'Posso encontrar a marmita perfeita pro seu objetivo hoje ✨',
+  ];
+}
 
 export const MilaAssistantWidget: React.FC = () => {
   const { user } = useAuth();
@@ -30,7 +52,19 @@ export const MilaAssistantWidget: React.FC = () => {
   const [texto, setTexto] = useState('');
   const [pensando, setPensando] = useState(false);
   const [erroChat, setErroChat] = useState<string | null>(null);
+  const [acaoFeita, setAcaoFeita] = useState<Record<number, boolean>>({});
   const endRef = useRef<HTMLDivElement>(null);
+  const dicas = getDicasContextuais(user?.nome, location.pathname);
+
+  const handleAplicarMini = async (msgId: number, acao: AcaoSugeridaMila) => {
+    setErroChat(null);
+    try {
+      await api.trocarPrato(acao.itemId, acao.novaMarmitaId);
+      setAcaoFeita((prev) => ({ ...prev, [msgId]: true }));
+    } catch (err) {
+      setErroChat(formatUserError(err, 'Não foi possível aplicar a troca agora.'));
+    }
+  };
 
   // Não exibe o widget flutuante quando já estamos na tela cheia da Mila (/chat) ou em login/cadastro
   const hiddenRoutes = ['/chat', '/login', '/cadastro'];
@@ -41,7 +75,7 @@ export const MilaAssistantWidget: React.FC = () => {
 
   useEffect(() => {
     const id = setInterval(() => {
-      setTipIndex((i) => (i + 1) % DICAS_MILA.length);
+      setTipIndex((i) => (i + 1) % 3);
     }, 7000);
     return () => clearInterval(id);
   }, []);
@@ -210,6 +244,21 @@ export const MilaAssistantWidget: React.FC = () => {
                           </button>
                         </div>
                       )}
+                      {m.acaoSugerida && (
+                        acaoFeita[m.id] ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2E7D32] dark:text-emerald-400">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Aplicado no {m.acaoSugerida.tipoLabel}!
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleAplicarMini(m.id, m.acaoSugerida!)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E53935] text-white text-[11px] font-bold hover:bg-[#C62828]"
+                          >
+                            <RefreshCw className="w-3 h-3" /> Aplicar no {m.acaoSugerida.tipoLabel}
+                          </button>
+                        )
+                      )}
                     </div>
                   );
                 })}
@@ -274,7 +323,7 @@ export const MilaAssistantWidget: React.FC = () => {
               onClick={() => setOpen(true)}
               className="text-left font-medium leading-snug hover:text-[#2E7D32] dark:hover:text-emerald-400 transition"
             >
-              {DICAS_MILA[tipIndex]}
+              {dicas[tipIndex % dicas.length]}
             </button>
             <button
               type="button"
