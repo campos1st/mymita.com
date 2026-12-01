@@ -135,13 +135,20 @@ function pontuarMarmita(m: any, q: string): number {
 async function callGeminiJson(apiKey: string, systemPrompt: string, contents: any[]): Promise<any | null> {
   const preferredModel = (process.env.GEMINI_MODEL || '').trim();
   const models = [preferredModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(Boolean);
+  const isVertexExpress = apiKey.startsWith('AQ.');
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = isVertexExpress
+        ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
       const resp = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents,
